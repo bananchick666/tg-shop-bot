@@ -8,7 +8,7 @@ const statuses = {
   new: 'Новый', confirmed: 'Подтверждён', sent: 'Отправлен',
   completed: 'Завершён', cancelled: 'Отменён',
 };
-const stages = { pending: 'Уточнить цену', estimated: 'Оценка готова', confirmed: 'Подтверждено' };
+const stages = { pending: 'Уточнить цену', estimated: 'Оценка готова', confirmed: 'Подтверждено', cancelled: 'Отменена' };
 const methods = { cash: 'Наличные', card: 'Карта / ЕРИП', crypto: 'Криптовалюта' };
 const byn = new Intl.NumberFormat('ru-BY', { style: 'currency', currency: 'BYN', currencyDisplay: 'code' });
 const minsk = new Intl.DateTimeFormat('ru-BY', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Minsk' });
@@ -122,7 +122,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
   function render() {
     const counts = {
       orders: data.orders.filter(o => o.status === 'new' || o.cancelRequested).length,
-      china: data.china.filter(c => c.status !== 'confirmed').length,
+      china: data.china.filter(c => !c.orderId && ['pending','estimated'].includes(c.status)).length,
       reviews: data.reviews.filter(r => !r.approved).length,
     };
     const nav = Object.entries(tabs).map(([key, [title, glyph]]) =>
@@ -385,7 +385,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
     return `<details class="adm-card">
       ${summary('#' + o.id, when(o.createdAt) + ' · ' + money(o.total),
         o.cancelRequested ? 'Запрос на отмену' : statuses[o.status], o.status === 'new' || o.cancelRequested)}
-      <div class="adm-info">${o.preorder ? tag('Предзаказ', true) : ''}
+      <div class="adm-info">${o.source==='china' ? tag('Из Китая', true) : o.preorder ? tag('Предзаказ', true) : ''}
         ${line('Клиент', '#' + (o.customerNo || o.userId))}
         ${contact(o)}
         ${o.cancelRequested ? `<section class="adm-cancellation">
@@ -403,6 +403,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         ${o.discount ? line(o.code || 'Скидка', '−' + o.discount + '%') : ''}
         ${o.giftDiscount > 0 ? line('Подарок', '−' + money(o.giftDiscount)) : ''}
         ${o.bonusSpent > 0 ? line('Списано бонусами', '−' + money(o.bonusSpent)) : ''}
+        ${o.source==='china'?line('Заявка из Китая',o.chinaId)+line('Товары',money(o.goods))+line('Доставка из Китая',money(o.shipping)):''}
         ${line('Сумма заказа', money(o.total))}
         ${line('Оплата', payment(o))}
         ${line('Получение', o.delivery === 'pickup' ? 'Самовывоз в Гомеле' : 'Европочта')}
@@ -436,11 +437,12 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function chinaRow(c) {
     const name = c.username ? '@' + c.username : 'Клиент #' + (c.customerNo || c.userId);
+    const locked=!!c.orderId||c.status==='cancelled';
     const sources = { customer: 'Цена от покупателя', photo: 'Цена с фото', link: 'Цена по ссылке', unknown: 'Нужна цена' };
     return `<details class="adm-card">
-      ${summary('#' + c.id, name + ' · ' + when(c.createdAt), c.orderId ? 'Заказ оформлен' : stages[c.status], !c.orderId && c.status !== 'confirmed')}
+      ${summary('#' + c.id, name + ' · ' + when(c.createdAt), c.orderDeleted?'Заказ удалён':c.orderId ? 'Заказ оформлен' : stages[c.status], !c.orderId && c.status !== 'confirmed')}
       <form class="adm-info" data-form="china" data-id="${e(c.id)}">
-        ${c.orderId ? `<h4>Оформлен заказ №${e(c.orderId)}</h4>${button('china-order', 'Открыть заказ', 'shopping-bag', c.orderId)}` : ''}
+        ${c.orderId ? `<h4>Оформлен заказ №${e(c.orderId)}</h4>${c.orderDeleted?'':button('china-order', 'Открыть заказ', 'shopping-bag', c.orderId)}` : ''}
         ${contact(c)}
         ${line('Оплата', payment(c))}
         ${c.items.map((it, i) => {
@@ -454,14 +456,14 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
                 ${link ? `<a href="${e(link)}" class="adm-source" ${target}>${e(new URL(link).hostname)} ${icon('external-link', 15)}</a>` : 'Проверьте ссылку'}</div>
             </div>
             <div class="adm-pair">
-              ${input('Цена, CNY', 'cny', it.cny, c.orderId ? 'readonly' : 'inputmode="decimal" required maxlength="13"')}
-              ${input('Вес, кг', 'kg', it.kg, c.orderId ? 'readonly' : 'inputmode="decimal" required maxlength="12"')}
+              ${input('Цена, CNY', 'cny', it.cny, locked ? 'readonly' : 'inputmode="decimal" required maxlength="13"')}
+              ${input('Вес, кг', 'kg', it.kg, locked ? 'readonly' : 'inputmode="decimal" required maxlength="12"')}
             </div>
           </div>`;
         }).join('')}
         <p>${c.orderId ? '' : 'Проверьте цены и вес. Расчёт предварительный. '}Курс за 1 CNY — ${e(c.rate)} BYN, почта — 20 BYN/кг.</p>
         <div class="adm-estimate" aria-live="polite">${c.total == null ? 'Заполните все позиции' : line('Итого с доставкой', money(c.total))}</div>
-        ${c.orderId ? '' : submit('Отправить расчёт', 'send')}
+        ${locked ? '' : submit('Отправить расчёт', 'send')}
         ${button('remove', 'Удалить заявку', 'trash-2', c.id)}
       </form>
     </details>`;

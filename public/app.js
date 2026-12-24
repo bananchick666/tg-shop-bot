@@ -328,8 +328,9 @@ function profile(){
  <div class="rows">${row('appearance','sun','Оформление',palettes[theme][0])}${row('currency','banknote','Валюта',currency)}${row('motion','sparkles','Анимации',motion?'Включены':'Отключены')}${row('support','headset','Поддержка')}${row('privacy','circle-help','Конфиденциальность и cookie')}</div>${contact()}</div>`;
 }
 function orders(){
- const list=s.orders.map(o=>`<article class="box"><small>${date(o.createdAt)} · ${status[o.status]}</small><h2>${o.preorder?'Предзаказ':'Заказ'} ${o.id}</h2>
+ const list=s.orders.map(o=>`<article class="box" id="${esc(o.id)}"><small>${date(o.createdAt)} · ${status[o.status]}</small><h2>${o.source==='china'?'Заказ из Китая':o.preorder?'Предзаказ':'Заказ'} ${o.id}</h2>
  ${o.items.map(i=>`<p>${esc([i.name,i.size,i.color,i.sample?'Отливант':''].filter(Boolean).join(' · '))} × ${i.qty}</p>`).join('')}
+ ${o.source==='china'?'<small>Товары · '+byn(o.goods)+' · Доставка из Китая · '+byn(o.shipping)+'</small>':''}
  <b>${byn(o.total)}</b><p>${payName(o)} · ${o.total===0?'К оплате 0 BYN':o.paid?'Оплата получена':'Оплата не подтверждена'} · ${o.delivery==='pickup'?'Гомель':'Европочта'}</p>
  ${paymentInfo(o)}
  ${o.bonusSpent?`<small>${o.status==='cancelled'?'Возвращено':'Списано'} бонусов · ${byn(o.bonusSpent)}</small>`:''}
@@ -364,15 +365,38 @@ function itemDisplay(v,i,editable){
  ${editable&&v.weightSource!=='label'?`<label>Уточнить тип<select name="kind" data-start="${esc(v.kind)}">${kindOptions(v.kind)}</select></label>`:''}</fieldset>`;
 }
 function estimateCard(r){
- const editable=!r.paid&&['pending','estimated'].includes(r.status);
+ const editable=!r.orderId&&!r.paid&&['pending','estimated'].includes(r.status);
+ const open=!r.orderId&&!r.paid&&['pending','estimated','confirmed'].includes(r.status);
  const rows=r.items.map((v,i)=>itemDisplay(v,i,editable)).join('');
- return `<article class="box estimate" id="${esc(r.id)}"><small>${date(r.createdAt)} · ${r.status==='pending'?'Уточняем цену':r.status==='estimated'?'Предварительный расчёт':'Менеджер обновил расчёт'}</small><h2>Заявка ${esc(r.id)}</h2>
+ return `<article class="box estimate" id="${esc(r.id)}"><small>${date(r.createdAt)} · ${r.orderDeleted?'Связанный заказ удалён':r.orderId?'Заказ · '+(status[r.orderStatus]||'Оформлен'):r.status==='cancelled'?'Отменена':r.status==='pending'?'Уточняем цену':r.status==='estimated'?'Предварительный расчёт':'Расчёт подтверждён'}</small><h2>Заявка ${esc(r.id)}</h2>
  ${editable?`<form class="correction" data-id="${esc(r.id)}">${r.total==null?'<p>Укажите цену в юанях для позиций без цены или дождитесь ответа менеджера.</p>':''}${rows}${r.items.some(v=>v.weightSource!=='label'||v.cny==null||v.priceSource==='customer')?'<button class="secondary">Пересчитать заявку</button>':''}</form>`:rows}
  <div class="summary"><span>Товары<b>${r.goods==null?'Уточняются':byn(r.goods)}</b></span><span>Общий вес<b>≈ ${r.kg} кг</b></span>
  <span>Доставка<b>≈ ${byn(r.shipping)}</b></span>${r.total==null?'':'<strong>Итого ≈ '+allPrices(r.total)+'</strong>'}</div>
- <small>1 CNY = ${num(r.rate)} BYN. Доставка по 20 BYN за кг. Вес и доставка ориентировочные, окончательную сумму согласуем индивидуально.</small>
- <p>Оплата · ${payName(r)||'Выберите способ'}</p>${paymentInfo(r)}
- ${!r.paid&&!['completed','cancelled'].includes(r.status)?`<details ${!r.payment?'open':''}><summary>${r.payment?'Изменить способ оплаты':'Выбрать способ оплаты'} ${icon('chevron-down',17)}</summary><form class="china-payment form" data-id="${esc(r.id)}">${payFields(r)}<button class="primary">Сохранить</button></form></details>`:''}</article>`;
+ <small>1 CNY = ${num(r.rate)} BYN. Доставка из Китая по 20 BYN за кг. ${r.status==='confirmed'?'Сумма подтверждена менеджером. Доставку по Беларуси согласуем отдельно.':'Вес и доставка ориентировочные.'}</small>
+ <p>Оплата · ${payName(r)||'Выберите способ'}</p>
+ ${open&&r.status==='confirmed'?btn('china-checkout:'+r.id,'Оформить заказ','primary','arrow-right'):''}
+ ${r.orderId&&!r.orderDeleted?btn('china-linked:'+r.orderId,'Открыть заказ №'+esc(r.orderId),'secondary','shopping-bag'):''}
+ ${open?btn('china-withdraw:'+r.id,'Отменить заявку','link'):''}
+ ${open?`<details ${!r.payment?'open':''}><summary>${r.payment?'Изменить способ оплаты':'Выбрать способ оплаты'} ${icon('chevron-down',17)}</summary><form class="china-payment form" data-id="${esc(r.id)}">${payFields(r)}<button class="primary">Сохранить</button></form></details>`:''}</article>`;
+}
+function chinaCheckout(){
+ const r=s.china.find(v=>v.id===here().id);
+ if(!r||r.status!=='confirmed'||r.orderId)return empty('package','Заявка уже обработана','Проверьте статус заявки в истории.','orders','Мои заказы');
+ return `<div class="narrow"><h1>Заказ из Китая</h1><p>Заявка №${esc(r.id)} · ${r.items.length} позиций</p>
+ <form id="china-checkout" class="form"><input type="hidden" name="quoteId" value="${esc(r.id)}"><input type="hidden" name="expectedTotal" value="${r.total}">
+ <div class="box"><h2>Как получить</h2>
+ <label class="radio"><input type="radio" name="delivery" value="pickup" checked>Самовывоз в Гомеле</label>
+ <label class="radio"><input type="radio" name="delivery" value="delivery">Европочта по Беларуси</label>
+ <fieldset class="form" id="delivery" hidden disabled>
+ ${field('lastName','Фамилия','required maxlength="80" autocomplete="family-name"')}
+ ${field('firstName','Имя','required maxlength="80" autocomplete="given-name"')}
+ ${field('middleName','Отчество, если есть','maxlength="80" autocomplete="additional-name"')}
+ ${field('phone','Телефон','type="tel" required maxlength="32" autocomplete="tel" placeholder="+375"')}
+ ${field('europostAddress','Город и отделение Европочты','required maxlength="300"')}
+ </fieldset><p class="hint">Доставку по Беларуси согласуем отдельно.</p></div>
+ ${payFields(r)}<div class="box"><div class="summary"><span>Товары<b>${byn(r.goods)}</b></span><span>Доставка из Китая<b>${byn(r.shipping)}</b></span><strong>Итого<b>${byn(r.total)}</b></strong></div>
+ <label class="radio"><input type="checkbox" required>Согласен на обработку данных для заказа</label>${btn('terms','Политика конфиденциальности','link')}
+ <button class="primary">Подтвердить заказ ${icon('arrow-right',19)}</button></div></form></div>`;
 }
 function chinaPage(){
  return `<div class="narrow"><h1>Заказать из Китая</h1>
@@ -451,7 +475,7 @@ async function submitChina(form){
    tg?.disableClosingConfirmation?.();
  }
 }
-const pages={home,catalog,search:catalog,favorites:catalog,preorders:catalog,product:detail,cart:cartPage,checkout:checkoutPage,receipt,support,profile,orders,reviews,privacy,china:chinaPage,
+const pages={home,catalog,search:catalog,favorites:catalog,preorders:catalog,product:detail,cart:cartPage,checkout:checkoutPage,receipt,support,profile,orders,reviews,privacy,china:chinaPage,'china-checkout':chinaCheckout,
  estimate:()=>`<div class="narrow"><h1>Заявка принята</h1>${estimateCard(here().result)}${contact()}${btn('orders','Мои заказы')}</div>`};
 async function render(restore=false){
  if(sheet.open)sheet.close();
@@ -495,9 +519,16 @@ async function handle(action,button){
  }
  if(['wheel','super','wallet','draws'].includes(a))return go('rewards',{tab:a==='wheel'?'weekly':a});
  if(a==='max-bonus'){bonus=bonusCap()/100;v.y=scrollY;return render(true)}
+ if(a==='china-checkout'){await refresh();return go('china-checkout',{id:k})}
+ if(a==='china-linked'){await refresh();return go('orders',{target:k},true)}
+ if(a==='china-withdraw'){
+  return modal('Отменить заявку?',`<form id="china-withdraw" class="form"><input type="hidden" name="id" value="${esc(k)}"><p>Заявка ещё не оформлена в заказ. После отмены расчёт будет закрыт.</p><button class="primary">Подтвердить отмену</button>${btn('close','Оставить заявку','secondary')}</form>`);
+ }
  if(a==='cancel'){
-   const order=s.orders.find(o=>o.id===k),manual=order.paid||order.status==='sent';
-   return modal('Отменить заказ?',`<form id="cancel" class="form"><p>№ ${esc(k)} · ${byn(order.total)}. ${manual?'Заказ оплачен или отправлен. Менеджер проверит запрос и согласует отмену.':'Товары вернутся в продажу. Отмену нельзя будет отозвать.'}</p>
+   const order=s.orders.find(o=>o.id===k);
+   if(!order)return;
+   const manual=order.paid||order.status==='sent';
+   return modal('Отменить заказ?',`<form id="cancel" class="form"><p>№ ${esc(k)} · ${byn(order.total)}. ${manual?'Заказ оплачен или отправлен. Менеджер проверит запрос и согласует отмену.':order.source==='china'?'Заказ из Китая будет отменён. Отмену нельзя будет отозвать.':'Товары вернутся в продажу. Отмену нельзя будет отозвать.'}</p>
    <input type="hidden" name="id" value="${esc(k)}"><label>Причина, если хотите рассказать<textarea rows="3" name="reason" maxlength="500"></textarea></label>
    <button class="primary">${manual?'Запросить отмену':'Подтвердить отмену'}</button>${btn('close','Оставить заказ','secondary')}</form>`);
  }
@@ -579,17 +610,17 @@ document.addEventListener('change',e=>{
  if(target.name==='format'){const p=find(here().id);$('#detailprice').innerHTML=allPrices(target.value==='Отливант'?p.samplePrice:p.price)}
 });
 document.addEventListener('submit',async e=>{
- const form=e.target;
+ const form=e.target,formId=form.getAttribute('id');
  if(form.closest('.adm-panel,.rw'))return;
  e.preventDefault();
  if(busy)return;
  const fd=Object.fromEntries(new FormData(form)),submit=e.submitter;
  const original=submit?.innerHTML;
  busy=true;
- if(submit){submit.disabled=true;submit.textContent=form.id==='china'?'Считываем цены…':'Секунду…'}
+ if(submit){submit.disabled=true;submit.textContent=formId==='china'?'Считываем цены…':'Секунду…'}
  try{
   if(form.matches('.correction,.china-payment'))return await reviseChina(form,fd);
-  switch(form.id){
+  switch(formId){
    case 'bonus':bonus=Number(fd.amount);here().y=scrollY;render(true);break;
    case 'cancel':{
      const r=await api('/api/orders/'+fd.id+'/cancel',{confirmed:true,reason:fd.reason});
@@ -602,6 +633,14 @@ document.addEventListener('submit',async e=>{
      const r=await api('/api/validate-promocode',fd);
      if(!r.valid)throw Error('Промокод не действует');
      promo={code:fd.code.trim().toUpperCase(),...r};save('promo'+userKey(),promo);render();break;
+   }
+   case 'china-withdraw':{
+     await api('/api/china/'+encodeURIComponent(fd.id)+'/withdraw',{confirmed:true});
+     sheet.close();await refresh();go('orders',{target:fd.id},true);toast('Заявка отменена');break;
+   }
+   case 'china-checkout':{
+     const result=await api('/api/china/'+encodeURIComponent(fd.quoteId)+'/checkout',{...fd,expectedTotal:Number(fd.expectedTotal)});
+     await refresh().catch(()=>{});haptic('medium');go('receipt',{result},true);break;
    }
    case 'checkout':{
      await sync;
