@@ -47,6 +47,7 @@ async function initialize(bot){
 async function main(){
   if(production && (!token||!health.ownerConfigured||!url.startsWith('https://')))throw Error('Missing production settings');
   await db.read();
+  if(db.remote)await require('./lib/import').importCatalog(db);
   const app=makeApp({db,token,adminId,url,secret,health});
   app.listen(Number(env.PORT)||3000,'0.0.0.0',()=>{
     console.log('Shop 2 ready. Storage:',db.remote?'Supabase':'local memory');

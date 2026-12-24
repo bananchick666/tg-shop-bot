@@ -2,7 +2,7 @@ const tabs = {
   products: ['Товары', 'package'], orders: ['Заказы', 'shopping-bag'],
   china: ['Китай', 'truck'], clients: ['Клиенты', 'user-round'],
   reviews: ['Отзывы', 'star'], promos: ['Промокоды', 'ticket-percent'],
-  wheel: ['Колесо', 'sparkle'], settings: ['Магазин', 'settings-2'],
+  wheel: ['Призы', 'gift'], settings: ['Магазин', 'settings-2'],
 };
 const statuses = {
   new: 'Новый', confirmed: 'Подтверждён', sent: 'Отправлен',
@@ -14,7 +14,9 @@ const byn = new Intl.NumberFormat('ru-BY', { style: 'currency', currency: 'BYN',
 const minsk = new Intl.DateTimeFormat('ru-BY', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Minsk' });
 const money = v => byn.format(v);
 const when = v => v && Number.isFinite(+new Date(v)) ? minsk.format(new Date(v)) : '—';
-const fields = s => s.split(',').map(t => t.trim()).filter(Boolean);
+const fields = (s = '') => s.split(',').map(t => t.trim()).filter(Boolean);
+const archived = p => !p.active || (p.stock === 0 && !p.preorder);
+const payment = o => [methods[o.payment] || 'Уточнить', o.paymentLabel].filter(Boolean).join(' · ');
 const number = v => Number(String(v).trim().replace(',', '.'));
 const encoded = v => encodeURIComponent(String(v));
 const pick = (items, id) => items.find(entry => String(entry.id) === String(id));
@@ -28,7 +30,7 @@ function safeLink(value, local = false) {
   return '';
 }
 
-export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, categories, subs }) {
+export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, categories, subs, openPrizes }) {
   // All handlers live on this mount, never on the document or on the shared store root.
   const panel = document.createElement('section');
   panel.className = 'adm-panel';
@@ -119,7 +121,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function render() {
     const counts = {
-      orders: data.orders.filter(o => o.status === 'new').length,
+      orders: data.orders.filter(o => o.status === 'new' || o.cancelRequested).length,
       china: data.china.filter(c => c.status !== 'confirmed').length,
       reviews: data.reviews.filter(r => !r.approved).length,
     };
@@ -140,13 +142,19 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         drawPhotos();
       }
     } else if (tab === 'wheel') {
-      body.innerHTML = wheelForm();
-      drawWheel();
+      body.innerHTML = `<div class="adm-editor"><h2>Призы</h2>
+        <div class="adm-card"><h3>Колёса и бонусы</h3>
+          <p>Настройте призы и шансы на каждом колесе. Укажите сумму для новой попытки и процент бонусов за покупки друзей.</p>
+          ${button('prizes', 'Настроить награды', 'settings-2', 'settings', 'adm-primary')}
+        </div><div class="adm-card"><h3>Розыгрыши</h3>
+          <p>Задайте условия участия, призы и дату завершения. Бот проверит условия и выберет победителей.</p>
+          ${button('prizes', 'Управлять розыгрышами', 'gift', 'manage')}
+        </div></div>`;
     } else if (tab === 'settings') body.innerHTML = storeForm();
     else {
       const filtering = {
-        products: { '': 'Все категории', ...productCategories, preorder: 'Предзаказ', hidden: 'Скрыты' },
-        orders: { '': 'Все статусы', ...statuses }, china: { '': 'Все заявки', ...stages },
+        products: { '': 'На витрине', ...productCategories, preorder: 'Предзаказ', hidden: 'Архив' },
+        orders: { '': 'Все статусы', cancelRequested: 'Запрос на отмену', ...statuses }, china: { '': 'Все заявки', ...stages },
         reviews: { '': 'Все отзывы', pending: 'На проверке', live: 'Опубликованы' },
       }[tab];
       const hint = {
@@ -165,11 +173,13 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
   }
 
   function matches(obj) {
-    if (filter && tab === 'products') {
-      if (filter === 'preorder' ? !obj.preorder : filter === 'hidden' ? obj.active : obj.category !== filter) return false;
+    if (tab === 'products') {
+      if (archived(obj) !== (filter === 'hidden')) return false;
+      if (filter === 'preorder' && !obj.preorder) return false;
+      if (filter in productCategories && obj.category !== filter) return false;
     }
     if (filter && tab === 'reviews' && (filter === 'live') !== !!obj.approved) return false;
-    if (filter && ['orders', 'china'].includes(tab) && filter !== obj.status) return false;
+    if (filter && ['orders', 'china'].includes(tab) && (filter === 'cancelRequested' ? !obj.cancelRequested : filter !== obj.status)) return false;
     const search = query.trim().replace(/^[@#]/, '').toLocaleLowerCase('ru');
     if (['orders', 'china'].includes(tab) && /^id:\d+$/.test(search)) return String(obj.userId) === search.slice(3);
     if (!search) return true;
@@ -181,9 +191,12 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function renderList() {
     const list = data[tab].filter(matches);
+    el('.adm-toolbar small').textContent = list.length;
+    const hidden = tab === 'products' && data.products.filter(archived).length;
     const display = { products: productRow, orders: orderRow, clients: clientRow, china: chinaRow, promos: promoRow, reviews: reviewRow }[tab];
     const blank = {
-      products: ['Каталог пока пуст', 'Добавьте товар здесь или отправьте боту команду /add.'],
+      products: hidden ? ['Витрина пуста', 'В архиве осталось товаров · ' + hidden + '. Выберите «Архив», чтобы пополнить запас.'] :
+        ['Каталог пока пуст', 'Добавьте товар здесь или отправьте боту команду /add.'],
       orders: ['Заказов пока нет', 'Новые заказы будут появляться здесь и в боте.'],
       promos: ['Промокодов пока нет', 'Создайте первый код со скидкой для покупателей.'],
       clients: ['Пока нет клиентов'], reviews: ['Пока нет отзывов'], china: ['Заявок пока нет'],
@@ -196,15 +209,16 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function productRow(p) {
     const photo = safeLink(p.images?.[0], true);
-    const status = !p.active ? 'Скрыт' : p.stock === 0 ? (p.preorder ? 'Предзаказ' : 'Нет в наличии') :
+    const soldOut = p.stock === 0 && !p.preorder;
+    const status = soldOut ? 'Остаток 0' : !p.active ? 'Скрыт' : p.stock === 0 ? 'Предзаказ' :
       (p.stock == null ? 'В наличии' : 'Остаток ' + p.stock + ' шт.');
     return `<article class="adm-card">
       <div class="adm-product">
         ${photo ? `<img loading="lazy" src="${e(photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="adm-no-photo">${icon('package')}</span>`}
         <div><small>${e([productCategories[p.category], p.brand].filter(Boolean).join(' · '))}</small>
-          <h3>${e(p.name)}</h3><b>${money(p.price)}</b> ${tag(status, p.active && p.stock !== 0)}</div></div>
-      <div class="adm-actions">${button('edit', 'Изменить', 'pencil', p.id)}
-        ${iconOnly('toggle', p.active ? 'eye-off' : 'eye', p.active ? 'Скрыть товар' : 'Показать товар', p.id)}
+          <h3>${e(p.name)}</h3><b>${money(p.price)}</b> ${tag(status, !archived(p))}</div></div>
+      <div class="adm-actions">${button('edit', soldOut ? 'Пополнить запас' : 'Изменить', 'pencil', p.id)}
+        ${soldOut ? '' : iconOnly('toggle', p.active ? 'eye-off' : 'eye', p.active ? 'В архив' : 'Вернуть на витрину', p.id)}
         ${iconOnly('remove', 'trash-2', 'Удалить товар', p.id)}</div></article>`;
   }
 
@@ -227,7 +241,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
       <h2>${p.id ? 'Изменить товар' : 'Новый товар'}</h2>
       <div class="adm-card">
         ${input('Название', 'name', p.name, 'required maxlength="120"')}
-        <div class="adm-pair">${select('Категория', 'category', productCategories, p.category)}
+        <div class="adm-pair adm-categories">${select('Категория', 'category', productCategories, p.category)}
           ${select('Подкатегория', 'subcategory', { '': 'Без подкатегории', ...subs }, p.subcategory)}</div>
         ${input('Бренд', 'brand', p.brand, 'maxlength="80"')}
         ${textarea('Описание', 'description', p.description, 'maxlength="2500"')}
@@ -238,18 +252,19 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
           ${input('Отливант, BYN', 'samplePrice', p.samplePrice, price)}
           ${input('Остаток, шт.', 'stock', p.stock, 'type="number" inputmode="numeric" min="0" max="999999" placeholder="Без лимита"')}</div>
         ${toggle('Предзаказ при нулевом остатке', 'preorder', !!p.preorder)}
-        <p>Пустой остаток означает, что количество не ограничено. Для продажи только по предзаказу укажите 0 и включите предзаказ.</p>
+        <p>Пустой остаток означает, что количество не ограничено. При остатке 0 товар уйдёт в архив, если вы не включите предзаказ.</p>
         ${input('Размеры через запятую', 'sizes', p.sizes?.join(', '), 'placeholder="XS, S, M, L"')}
         ${input('Цвета через запятую', 'colors', p.colors?.join(', '), 'placeholder="Белый, чёрный"')}
       </div>
       <div class="adm-card"><h3>Фотографии</h3>
-        <p>До 10 фото в формате JPG, PNG или WebP, до 6 МБ каждое. Первое фото будет обложкой.</p>
+        <p>Выберите одно или несколько фото. Первое станет обложкой. Чтобы сменить её, нажмите на звезду под нужным снимком.</p>
+        <p class="adm-count" role="status"></p>
         <div class="adm-photos"></div>
-        <label class="adm-upload">${icon('image-plus', 20)} Загрузить фото<input type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
+        <label class="adm-upload">${icon('image-plus', 20)} Добавить фото<input type="file" accept="image/*" multiple></label>
         <div class="adm-inline">${input('Или добавьте ссылку', 'imageUrl', '', 'type="url" placeholder="https://" maxlength="2048"')}
           ${iconOnly('add-link', 'plus', 'Добавить ссылку')}</div>
       </div>
-      ${toggle('Показывать на витрине', 'active', p.active !== false)}
+      ${toggle('Показывать при наличии или предзаказе', 'active', p.active !== false)}
       ${editorFooter('Сохранить товар')}
     </form>`;
   }
@@ -261,19 +276,49 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function setCategory() {
     const current = el('[name=category]').value;
-    for (const [name, category] of [['subcategory', 'clothes'], ['samplePrice', 'perfume']]) {
+    const sub = current === 'clothes' && el('[name=subcategory]').value;
+    const perfume = current === 'perfume';
+    const shoe = current === 'shoes';
+    const sizes = shoe || (current === 'clothes' && (sub !== 'accessories' ||
+      (editing.subcategory === 'accessories' && editing.sizes?.length)));
+    for (const [name, visible] of [['subcategory', current === 'clothes'], ['samplePrice', perfume], ['sizes', sizes]]) {
       const control = el('[name=' + name + ']');
-      control.disabled = current !== category;
+      control.disabled = !visible;
       control.closest('label').hidden = control.disabled;
     }
+    const description = {
+      perfume: 'Ноты аромата, концентрация, объём флакона и отливанта',
+      tech: 'Модель, совместимость и комплектация',
+      shoes: 'Материал, посадка, длина стельки',
+      't-shirts': 'Крой, материал и длина по спинке',
+      longsleeves: 'Посадка, состав ткани и длина рукава',
+      hoodies: 'Плотность, капюшон и начёс',
+      sweaters: 'Состав пряжи, вязка и посадка',
+      jackets: 'Сезон, утеплитель и длина изделия',
+      vests: 'Утеплитель, длина и обхват груди',
+      pants: 'Обхват талии, посадка и длина по внутреннему шву',
+      shorts: 'Обхват талии, длина и материал',
+      socks: 'Состав, высота и размер стопы',
+      shirts: 'Тип воротника, длина рукава и состав',
+      accessories: 'Назначение, материал и габариты',
+    };
+    el('[name=description]').placeholder = description[sub || current] || 'Крой, материал, особенности модели';
+    el('[name=sizes]').placeholder = shoe ? '39, 40, 40.5, 41' : sub === 'socks' ? '36–41, 42–46' :
+      sub === 'pants' ? 'W30 L32, W32 L32' : 'XS, S, M, L';
+    el('[name=colors]').previousElementSibling.textContent = perfume ? 'Варианты аромата через запятую' : 'Цвета через запятую';
+    el('[name=colors]').placeholder = perfume ? 'Если есть выбор' : 'Белый, чёрный';
+    el('[name=price]').previousElementSibling.textContent = perfume ? 'Флакон, BYN' : 'Цена, BYN';
   }
 
   function drawPhotos() {
     const area = el('.adm-photos');
+    el('.adm-count').textContent = images.length ? 'Добавлено фото · ' + images.length : '';
     area.replaceChildren();
     images.forEach((photo, i) => {
       const card = document.createElement('div');
       const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
       img.alt = 'Фото ' + (i + 1);
       img.referrerPolicy = 'no-referrer';
       if (typeof photo === 'string') img.src = safeLink(photo, true);
@@ -293,9 +338,9 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
     const input = el('[name=imageUrl]');
     const value = input.value.trim();
     const link = safeLink(value);
-    if (!link || images.length >= 10) {
+    if (!link) {
       input.focus();
-      toast(!link ? 'Нужна корректная ссылка HTTPS' : 'Можно добавить до 10 фото');
+      toast('Нужна корректная ссылка HTTPS');
       return false;
     }
     if (!images.includes(link)) images.push(link);
@@ -338,27 +383,39 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function orderRow(o) {
     return `<details class="adm-card">
-      ${summary('#' + o.id, when(o.createdAt) + ' · ' + money(o.total), statuses[o.status], o.status === 'new')}
+      ${summary('#' + o.id, when(o.createdAt) + ' · ' + money(o.total),
+        o.cancelRequested ? 'Запрос на отмену' : statuses[o.status], o.status === 'new' || o.cancelRequested)}
       <div class="adm-info">${o.preorder ? tag('Предзаказ', true) : ''}
         ${line('Клиент', '#' + (o.customerNo || o.userId))}
         ${contact(o)}
+        ${o.cancelRequested ? `<section class="adm-cancellation">
+          <h4>Клиент просит отменить заказ</h4>
+          <p>${e(o.cancelReason || 'Причина не указана')}</p>
+          <p>${e(statuses[o.status])} · ${o.paid ? 'Оплата получена' : 'Оплата не подтверждена'}</p>
+          <p>Согласуйте возврат товара и денег с клиентом. Бот не переводит деньги автоматически.</p>
+          ${button('approve-cancel', 'Подтвердить отмену', 'check', o.id, 'adm-warn')}
+          ${button('deny-cancel', 'Оставить заказ', 'x', o.id)}
+        </section>` : o.status === 'cancelled' && o.cancelReason ? line('Причина отмены', o.cancelReason) : ''}
         ${o.items.map(it => `<div class="adm-item">
           <h4>${e(it.name)}</h4><p>${e([it.size, it.color, it.sample ? 'Отливант' : '', it.preorder ? 'Предзаказ' : ''].filter(Boolean).join(' · '))}</p>
           ${line(it.qty + ' × ' + money(it.price), money(it.price * it.qty))}
         </div>`).join('')}
         ${o.discount ? line(o.code || 'Скидка', '−' + o.discount + '%') : ''}
+        ${o.giftDiscount > 0 ? line('Подарок', '−' + money(o.giftDiscount)) : ''}
+        ${o.bonusSpent > 0 ? line('Списано бонусами', '−' + money(o.bonusSpent)) : ''}
         ${line('Сумма заказа', money(o.total))}
-        ${line('Оплата', methods[o.payment] || 'Уточнить')}
+        ${line('Оплата', payment(o))}
         ${line('Получение', o.delivery === 'pickup' ? 'Самовывоз в Гомеле' : 'Европочта')}
         ${o.lastName || o.firstName ? line('Получатель', [o.lastName, o.firstName, o.middleName].filter(Boolean).join(' ')) : ''}
         ${o.phone ? line('Телефон', o.phone) : ''}
         ${o.europostAddress ? line('Отделение', o.europostAddress) : ''}
-        ${o.status === 'cancelled' ? '<p>Заказ отменён. Изменить его статус нельзя.</p>' : `
+        ${o.status === 'cancelled' ? '<p>Заказ отменён. Изменить его статус нельзя.</p>' : o.cancelRequested ? '' : `
           <form data-form="status" data-id="${e(o.id)}">
             ${select('Статус заказа', 'status', statuses, o.status)}
             ${toggle('Оплата получена', 'paid', !!o.paid)}
             ${submit('Сохранить статус')}
           </form>`}
+        ${button('remove', 'Удалить заказ', 'trash-2', o.id)}
       </div></details>`;
   }
 
@@ -379,27 +436,33 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function chinaRow(c) {
     const name = c.username ? '@' + c.username : 'Клиент #' + (c.customerNo || c.userId);
+    const sources = { customer: 'Цена от покупателя', photo: 'Цена с фото', link: 'Цена по ссылке', unknown: 'Нужна цена' };
     return `<details class="adm-card">
-      ${summary('#' + c.id, name + ' · ' + when(c.createdAt), stages[c.status], c.status !== 'confirmed')}
+      ${summary('#' + c.id, name + ' · ' + when(c.createdAt), c.orderId ? 'Заказ оформлен' : stages[c.status], !c.orderId && c.status !== 'confirmed')}
       <form class="adm-info" data-form="china" data-id="${e(c.id)}">
+        ${c.orderId ? `<h4>Оформлен заказ №${e(c.orderId)}</h4>${button('china-order', 'Открыть заказ', 'shopping-bag', c.orderId)}` : ''}
         ${contact(c)}
+        ${line('Оплата', payment(c))}
         ${c.items.map((it, i) => {
           const image = safeLink(it.photo, true), link = safeLink(it.url);
           return `<div class="adm-item">
             <div class="adm-product">
               ${image ? `<button type="button" class="adm-enlarge" data-adm="photo" aria-label="Увеличить фото товара ${i + 1}"><img src="${e(image)}" loading="lazy" referrerpolicy="no-referrer" alt="Фото товара ${i + 1}"></button>` : ''}
               <div><h4>Товар ${i + 1}</h4>
+                ${c.status !== 'confirmed' && sources[it.priceSource] ? `<small>${e(sources[it.priceSource])}</small>` : ''}
+                ${c.status !== 'confirmed' && it.weightSource === 'default' ? '<small>Вес по умолчанию. Проверьте вручную.</small>' : ''}
                 ${link ? `<a href="${e(link)}" class="adm-source" ${target}>${e(new URL(link).hostname)} ${icon('external-link', 15)}</a>` : 'Проверьте ссылку'}</div>
             </div>
             <div class="adm-pair">
-              ${input('Цена, CNY', 'cny', it.cny, 'inputmode="decimal" required maxlength="13"')}
-              ${input('Вес, кг', 'kg', it.kg, 'inputmode="decimal" required maxlength="12"')}
+              ${input('Цена, CNY', 'cny', it.cny, c.orderId ? 'readonly' : 'inputmode="decimal" required maxlength="13"')}
+              ${input('Вес, кг', 'kg', it.kg, c.orderId ? 'readonly' : 'inputmode="decimal" required maxlength="12"')}
             </div>
           </div>`;
         }).join('')}
-        <p>Проверьте цены и вес. Расчёт предварительный. Курс за 1 CNY — ${e(c.rate)} BYN, почта — 20 BYN/кг.</p>
+        <p>${c.orderId ? '' : 'Проверьте цены и вес. Расчёт предварительный. '}Курс за 1 CNY — ${e(c.rate)} BYN, почта — 20 BYN/кг.</p>
         <div class="adm-estimate" aria-live="polite">${c.total == null ? 'Заполните все позиции' : line('Итого с доставкой', money(c.total))}</div>
-        ${submit('Отправить расчёт', 'send')}
+        ${c.orderId ? '' : submit('Отправить расчёт', 'send')}
+        ${button('remove', 'Удалить заявку', 'trash-2', c.id)}
       </form>
     </details>`;
   }
@@ -477,54 +540,47 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         ${input('Российских рублей за 1 BYN', 'RUB', data.rates.RUB, attrs)}
         ${input('Белорусских рублей за 1 CNY', 'CNY', data.rates.CNY ?? 0.5, attrs)}
       </div>
-      <div class="adm-card">
-        <h3>Реквизиты для оплаты</h3>
-        <p>Покупатели увидят эти данные для перевода. Не указывайте коды CVV, PIN, пароли или секретные фразы. Если поле пустое, перевод нужно согласовать лично.</p>
-        ${textarea('Карта или ЕРИП', 'card', data.payments.card, 'autocomplete="off" maxlength="1200" placeholder="Получатель и номер для перевода или путь в ЕРИП"')}
-        ${textarea('Криптовалюта', 'crypto', data.payments.crypto, 'autocomplete="off" maxlength="1200" placeholder="Монета, сеть, адрес кошелька"')}
-      </div>
+      <h2>Способы оплаты</h2>
+      <p>Наличные доступны всегда. Для карты и криптовалюты добавьте варианты на выбор. Покупатель увидит только реквизиты выбранного варианта. Без реквизитов оплату нужно согласовать лично.</p>
+      <p>Не указывайте CVV, PIN, пароли и секретные фразы.</p>
+      ${paymentSection('card')}${paymentSection('crypto')}
       ${editorFooter('Сохранить настройки')}</form>`;
   }
 
-  function segment(value) {
-    return `<div>${input('Скидка, %', 'sector', value, 'type="number" inputmode="numeric" min="0" max="100" required')}
-      ${iconOnly('delete-segment', 'x', 'Убрать сектор')}</div>`;
+  function paymentRow(type, option = {}) {
+    const bank = type === 'card';
+    return `<div class="adm-payment" data-id="${e(option.id)}">
+      ${input(bank ? 'Банк или ЕРИП' : 'Монета и сеть', 'label', option.label,
+        'autocomplete="off" maxlength="75" required placeholder="' + (bank ? 'Название банка' : 'Например, USDT · TRC20') + '"')}
+      ${textarea('Реквизиты для перевода', 'details', option.details,
+        'autocomplete="off" maxlength="1200" required placeholder="' +
+        (bank ? 'Получатель и номер для перевода или путь в ЕРИП' : 'Публичный адрес кошелька в этой сети') + '"')}
+      ${button('drop-payment', 'Убрать вариант', 'trash-2', type)}
+    </div>`;
   }
 
-  function wheelForm() {
-    return `<form class="adm-editor" data-form="wheel"><h2>Колесо фортуны</h2>
-      <div class="adm-card">${toggle('Колесо доступно покупателям', 'enabled', data.wheel.enabled)}
-        <div class="adm-preview"><svg viewBox="0 0 220 220" role="img" aria-label="Предпросмотр колеса"></svg>
-          <div class="adm-odds"></div>
-        </div>
-        <p>Все секторы равновероятны. Ноль означает попытку без приза. Каждый покупатель может крутить колесо один раз в день до полуночи по Минску.</p>
-      </div>
-      <div class="adm-card"><h3>Секторы</h3><p>От 2 до 16 секторов. Укажите скидку от 0 до 100%.</p>
-        <div class="adm-segments">${data.wheel.segments.map(segment).join('')}</div>
-        ${button('add-segment', 'Добавить сектор', 'plus')}
-      </div>
-      ${editorFooter('Сохранить колесо')}</form>`;
+  function paymentSection(type) {
+    const rows = data.paymentOptions?.[type] || [];
+    const legacy = data.payments?.[type];
+    return `<section class="adm-card"><h3>${methods[type]}</h3>
+      <div class="adm-payments" data-payment="${type}">${rows.map(item => paymentRow(type, item)).join('')}</div>
+      ${button('add-payment', type === 'card' ? 'Добавить банк или ЕРИП' : 'Добавить сеть', 'plus', type)}
+      ${legacy ? `${textarea('Прежние реквизиты', type, legacy, 'autocomplete="off" maxlength="1200"')}
+        <p>Применяются, если список вариантов пуст. Чтобы их отключить, очистите это поле.</p>` : ''}
+    </section>`;
   }
 
-  function drawWheel() {
-    const sectors = [...panel.querySelectorAll('[name=sector]')];
-    const n = sectors.length;
-    const point = (angle, distance) => [110 + Math.sin(angle) * distance, 110 - Math.cos(angle) * distance];
-    const step = Math.PI * 2 / n;
-    let wins = 0;
-    el('.adm-preview svg').innerHTML = sectors.map((input, i) => {
-      input.previousElementSibling.textContent = '№ ' + (i + 1) + ', %';
-      const value = input.validity.valid ? Number(input.value) : null;
-      const [x, y] = point(step * (i + 0.5), 78);
-      if (value) wins++;
-      return `<path d="M110,110 L${point(i * step, 106)} A106,106 0 0,1 ${point((i + 1) * step, 106)} Z"
-          stroke="#fff" stroke-width="1.5" fill="${value ? '#c1fb00' : '#171818'}"/>
-        <text x="${x}" y="${y + 3.5}" text-anchor="middle" fill="${value ? '#131410' : '#fff'}" font-size="${n > 12 ? 9 : 12}" font-weight="800">${value === null ? '?' : value + '%'}</text>`;
-    }).join('') + '<circle cx="110" cy="110" r="13" fill="#fff"/><circle cx="110" cy="110" r="7" fill="#101110"/>';
-    el('.adm-odds').innerHTML = line('Секторов', n) + line('Со скидкой', wins) +
-      line('Шанс выигрыша', Number((wins * 100 / n).toFixed(1)) + '%');
-    panel.querySelectorAll('[data-adm=delete-segment]').forEach(btn => { btn.disabled = n <= 2; });
-    el('[data-adm=add-segment]').disabled = n >= 16;
+  function readPayments(type) {
+    const seen = new Set();
+    return [...el('[data-payment=' + type + ']').children].map(row => {
+      const label = row.querySelector('[name=label]').value.trim();
+      const details = row.querySelector('[name=details]').value.trim();
+      if (!label || !details) throw new Error('Для каждого варианта укажите название и реквизиты.');
+      const key = label.toLowerCase();
+      if (seen.has(key)) throw new Error('Названия вариантов должны различаться. Повторяется «' + label + '».');
+      seen.add(key);
+      return {id: row.dataset.id || undefined, label, details};
+    });
   }
 
   async function save(form) {
@@ -566,24 +622,23 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         }, 'Промокод сохранён'));
         break;
       }
-      case 'wheel':
-        await run(() => mutate('settings', {
-          wheel: { enabled: fd.has('enabled'), segments: fd.getAll('sector').map(Number) },
-        }, 'Колесо обновлено'));
-        break;
-      case 'settings':
+      case 'settings': {
+        const paymentOptions = { card: readPayments('card'), crypto: readPayments('crypto') };
         await run(() => mutate('settings', {
           brand: v.brand, contact: v.contact.trim().replace(/^@/, ''),
           rates: { USD: number(v.USD), RUB: number(v.RUB), CNY: number(v.CNY) },
-          payments: { card: v.card.trim(), crypto: v.crypto.trim() },
+          payments: { card: v.card?.trim() || '', crypto: v.crypto?.trim() || '' },
+          paymentOptions,
         }, 'Настройки сохранены'));
         break;
+      }
       case 'status':
         if (v.status === pick(data.orders, id)?.status && fd.has('paid') === !!pick(data.orders, id)?.paid) return toast('Этот статус уже установлен');
         if (v.status === 'cancelled' && !await confirmAction('Отменить заказ и вернуть товары на склад? Изменить статус после отмены нельзя.', 'Отменить заказ')) return;
         await run(() => mutate('orders/' + encoded(id), { status: v.status, paid: fd.has('paid') }, 'Статус изменён'));
         break;
       case 'china': {
+        if (pick(data.china, id)?.orderId) return;
         const items = chinaItems(form);
         if (!items.every(it => it.cny > 0 && it.kg > 0 && Number.isFinite(it.cny + it.kg))) return toast('Проверьте цены и вес всех товаров');
         if (!await confirmAction('Подтвердить расчёт и отправить его покупателю?', 'Отправить')) return;
@@ -615,7 +670,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   async function act(control) {
     const { adm: action, value } = control.dataset;
-    if (['exit', 'tab', 'reload', 'cancel', 'client-orders', 'client-china'].includes(action) &&
+    if (['exit', 'tab', 'reload', 'cancel', 'client-orders', 'client-china', 'china-order'].includes(action) &&
       dirty && !await confirmAction('Выйти без сохранения изменений?', 'Выйти')) return;
     switch (action) {
       case 'exit': return back();
@@ -641,16 +696,37 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         dirty = true;
         return drawPhotos();
       case 'add-link': return addImageUrl();
-      case 'add-segment':
-        if (el('.adm-segments').children.length >= 16) return;
-        el('.adm-segments').insertAdjacentHTML('beforeend', segment(0));
+      case 'prizes': return openPrizes(value);
+      case 'add-payment': {
+        const list = el('[data-payment=' + value + ']');
+        list.insertAdjacentHTML('beforeend', paymentRow(value));
+        list.lastElementChild.querySelector('input').focus();
         dirty = true;
-        return drawWheel();
-      case 'delete-segment':
-        if (el('.adm-segments').children.length <= 2) return;
-        control.parentElement.remove();
+        break;
+      }
+      case 'drop-payment': {
+        const row = control.closest('.adm-payment');
+        const label = row.querySelector('input').value.trim();
+        if ((label || row.querySelector('textarea').value.trim()) &&
+          !await confirmAction('Убрать ' + (label ? '«' + label + '»' : 'вариант') + ' из способов оплаты?', 'Убрать')) return;
+        row.remove();
+        el('[data-adm=add-payment][data-value=' + value + ']').focus();
         dirty = true;
-        return drawWheel();
+        break;
+      }
+      case 'approve-cancel':
+      case 'deny-cancel': {
+        const order = pick(data.orders, value);
+        if (!order?.cancelRequested) return;
+        const approve = action === 'approve-cancel';
+        const question = approve ?
+          'Отменить заказ №' + value + ' и вернуть товар на склад? Денежный перевод нужно вернуть самостоятельно.' :
+          'Отклонить запрос на отмену заказа №' + value + '? Покупатель получит текущий статус.';
+        if (!await confirmAction(question, approve ? 'Отменить заказ' : 'Оставить заказ')) return;
+        return run(() => mutate('orders/' + encoded(value),
+          { resolve: true, status: approve ? 'cancelled' : order.status, paid: !!order.paid },
+          approve ? 'Заказ отменён' : 'Запрос на отмену отклонён'));
+      }
       case 'toggle':
         if (tab === 'reviews') {
           const review = pick(data.reviews, value);
@@ -658,7 +734,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         }
         if (tab === 'products') {
           const p = pick(data.products, value);
-          return run(() => mutate('products', { id: p.id, active: !p.active }, p.active ? 'Товар скрыт' : 'Товар на витрине'));
+          return run(() => mutate('products', { id: p.id, active: !p.active }, p.active ? 'Товар в архиве' : 'Товар на витрине'));
         }
         if (tab === 'promos') {
           const p = data.promos.find(p => p.code === value);
@@ -670,12 +746,23 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         catch { toast('Промокод ' + value); }
         break;
       case 'remove': {
+        if (tab === 'orders' || tab === 'china') {
+          const record = pick(data[tab], value);
+          if (!record) return;
+          const title = tab === 'orders' ? 'заказ' : 'заявку из Китая';
+          const restored = tab === 'orders' && !record.paid && ['new','confirmed'].includes(record.status);
+          const hint = restored ? 'Зарезервированные товары вернутся на склад.' :
+            'Деньги не возвращаются автоматически.';
+          if (!await confirmAction('Удалить ' + title + ' №' + value + ' из истории магазина и покупателя? ' + hint + ' Восстановить запись нельзя.', 'Удалить')) return;
+          return run(() => mutate(tab + '/' + encoded(value), { confirmed: true }, 'Запись удалена', 'DELETE'));
+        }
         const title = { products: 'товар', promos: 'промокод', reviews: 'отзыв' }[tab];
         if (title && await confirmAction('Удалить ' + title + ' навсегда?', 'Удалить')) {
           await run(() => mutate(tab + '/' + encoded(value), undefined, 'Удалено', 'DELETE'));
         }
         break;
       }
+      case 'china-order': return go('orders', value);
       case 'client-orders': return go('orders', 'id:' + value);
       case 'client-china': return go('china', 'id:' + value);
       case 'photo': return showPhoto(control.querySelector('img'));
@@ -706,7 +793,6 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
     const form = field.closest('form');
     if (!form || form.dataset.form === 'message') return;
     dirty = true;
-    if (field.name === 'sector') drawWheel();
     if (form.dataset.form === 'china') estimate(form);
   });
   panel.addEventListener('change', ({ target: field }) => {
@@ -715,14 +801,12 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
       pageSize = 25;
       renderList();
     }
-    if (field.name === 'category') setCategory();
+    if (field.name === 'category' || field.name === 'subcategory') setCategory();
     if (field.type === 'file') {
       const files = Array.from(field.files);
       field.value = '';
-      if (files.length + images.length > 10) return toast('Не более 10 фото на один товар');
-      if (files.some(f => !['image/jpeg', 'image/png', 'image/webp'].includes(f.type) || f.size > 6 * 1024 * 1024)) {
-        return toast('Выберите JPG, PNG или WebP до 6 МБ');
-      }
+      if (!files.length) return;
+      if (files.some(f => f.type && !f.type.startsWith('image/') && f.type !== 'application/octet-stream')) return toast('Выберите файлы изображений');
       images.push(...files);
       dirty = true;
       drawPhotos();

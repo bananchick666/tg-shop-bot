@@ -83,7 +83,7 @@ test('setup installs the secret webhook before commands and scopes owner command
   const lists = f.calls.filter(c => c.method === 'setMyCommands');
   const global = lists.find(c => !c.scope || c.scope.type === 'default');
   const admin = lists.find(c => c.scope?.type === 'chat');
-  assert.deepEqual(global.commands.map(c => c.command).sort(), ['china', 'contacts', 'help', 'orders', 'start', 'support']);
+  assert.deepEqual(global.commands.map(c => c.command).sort(), ['bonus', 'china', 'contacts', 'giveaways', 'help', 'orders', 'start', 'support', 'wheel']);
   assert.equal(String(admin.scope.chat_id), String(owner));
   assert.ok(admin.commands.some(c => c.command === 'add'));
   assert.ok(admin.commands.some(c => c.command === 'admin'));
@@ -426,4 +426,326 @@ test('first initialization sets concise Russian profile descriptions once withou
   const short = f.calls.find(c => c.method === 'setMyShortDescription');
   assert.ok(long.description.length <= 512 && long.description.includes('Китая'));
   assert.ok(short.short_description.length <= 120 && short.short_description.includes('Гомел'));
+});
+
+function chinaListFixture(overrides = {}) {
+  const calls = { append: [], finish: [], cancel: [], single: [] };
+  const bot = fixture({
+    submitChina: async (...args) => { calls.single.push(args); },
+    appendChina: async (...args) => { calls.append.push(args); return { count: args[2] + args[3].length }; },
+    finishChina: async (...args) => { calls.finish.push(args); return { id: 'CN-TEST' }; },
+    cancelChina: async (...args) => { calls.cancel.push(args); },
+    ...overrides
+  });
+  const click = regex => bot.press(bot.button(regex), buyer);
+  const photo = i => bot.message(undefined, buyer, {
+    photo: [{ file_id: 'p' + i, width: 10, height: 20 }],
+    caption: 'https://item.taobao.com/item.htm?id=' + i
+  });
+  const start = async () => { await bot.say('/china', buyer); await click(/общий список/i); };
+  return { ...bot, events: calls, click, photo, start };
+}
+
+test('China list accumulates many photos without throttling or duplicate items and sends one request', async () => {
+  const f = chinaListFixture();
+  await f.start();
+  assert.match(f.last().text, /0/);
+  const item = f.photo(0);
+  await f.bot.handle(item);
+  await f.bot.handle(item);
+  const earlyFinish = f.button(/Посчитать всё/i);
+  await Promise.all(Array.from({ length: 10 }, (_, i) => f.bot.handle(f.photo(i + 1))));
+  assert.equal(f.events.single.length, 0);
+  assert.equal(f.events.append.length, 11);
+  const requestId = f.events.append[0][1];
+  assert.match(requestId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+  for (const [i, [user, id, offset, items]] of f.events.append.entries()) {
+    assert.equal(user.id, buyer);
+    assert.equal(id, requestId);
+    assert.equal(offset, i);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].url, 'https://item.taobao.com/item.htm?id=' + i);
+    assert.match(items[0].photo, /^\/media\//);
+  }
+  await f.press(earlyFinish, buyer);
+  assert.equal(f.events.finish.length, 0);
+  await f.say('/china', buyer);
+  assert.match(f.last().text, /11/);
+  await f.click(/Продолжить/i);
+  const finish = f.button(/Посчитать всё/i);
+  await f.press(finish, 987654);
+  assert.equal(f.events.finish.length, 0);
+  await Promise.all([f.press(finish, buyer), f.press(finish, buyer)]);
+  assert.equal(f.events.finish.length, 1);
+  assert.equal(f.events.finish[0][0].id, buyer);
+  assert.deepEqual(f.events.finish[0].slice(1), [requestId, 11]);
+  await f.bot.handle(f.photo(11));
+  assert.equal(f.events.single.length, 1);
+});
+
+test('China list rejects malformed photos, protects a fresh list against old buttons, supports cancellation', async () => {
+  const f = chinaListFixture();
+  await f.start();
+  await f.say(undefined, buyer, { photo: [{ file_id: 'bad' }], caption: 'Текст вместо ссылки' });
+  assert.equal(f.files.length, 0);
+  assert.equal(f.events.append.length, 0);
+  await f.bot.handle(f.photo(0));
+  const cancel = f.button(/Отменить список/i);
+  await f.press(cancel, buyer);
+  assert.equal(f.events.cancel.length, 1);
+  assert.equal(f.events.cancel[0][1], f.events.append[0][1]);
+  await f.start();
+  await f.press(cancel, buyer);
+  await f.bot.handle(f.photo(1));
+  assert.equal(f.events.cancel.length, 1);
+  assert.equal(f.events.append[1][2], 0);
+  assert.notEqual(f.events.append[0][1], f.events.append[1][1]);
+});
+
+test('China list keeps prior progress on upload and finish failures', async () => {
+  const offsets = [];
+  let attempts = 0;
+  const f = chinaListFixture({
+    appendChina: async (_, id, offset) => {
+      offsets.push(offset);
+      if (offsets.length === 2) throw new Error(token);
+      return { count: offset + 1 };
+    },
+    finishChina: async (_, id, count) => {
+      attempts++;
+      if (attempts === 1) throw new Error(token);
+      assert.equal(count, 2);
+    }
+  });
+  await f.start();
+  for (let n = 0; n < 3; n++) await f.bot.handle(f.photo(n));
+  assert.deepEqual(offsets, [0, 1, 1]);
+  await f.click(/Посчитать всё/i);
+  assert.match(f.last().text, /2/);
+  await f.click(/Посчитать всё/i);
+  assert.equal(attempts, 2);
+  assert.equal(JSON.stringify(f.calls).includes(token), false);
+});
+
+test('large China requests send bounded summaries and deep link to the admin panel', async () => {
+  const request = {
+    id: 'CN-1234', userId: String(buyer), username: 'test_user', customerNo: 555, rate: 0.5,
+    kg: 40, cny: 800, goods: 400, shipping: 800, total: 1200, status: 'estimated',
+    items: Array.from({ length: 40 }, (_, i) => ({
+      url: 'https://item.example.com/' + i + '/' + 'a'.repeat(1000),
+      photo: 'https://photos.example.com/' + i,
+      kg: 1, cny: 20
+    }))
+  };
+  const f = fixture({ read: async () => ({ china: [request] }) });
+  await f.bot.notifyChina(request);
+  assert.equal(f.messages().length, 2);
+  const adminMsg = f.messages().find(m => String(m.chat_id) === String(owner));
+  assert.match(adminMsg.text, /40/);
+  assert.match(adminMsg.text, /5\. 20 CNY/);
+  assert.doesNotMatch(adminMsg.text, /6\. 20 CNY/);
+  assert.match(adminMsg.text, /1200,00 BYN/);
+  assert.ok(adminMsg.reply_markup.inline_keyboard.flat().some(b => b.web_app?.url.includes('admin=1')));
+  await f.say('/orders', owner);
+  await f.tap(/CN-1234/);
+  assert.equal(f.messages().length, 4);
+  assert.match(f.last().text, /1200,00 BYN/);
+});
+
+test('store navigation links to two wheels, giveaways, owner controls, orders and wallet', async () => {
+  const f = fixture();
+  await f.say('/start', buyer);
+  for (const q of ['wheel', 'bonus', 'giveaways']) {
+    assert.ok(f.buttons().some(b => b.web_app?.url === url + '/?' + q + '=1'));
+  }
+  assert.ok(f.buttons().some(b => b.style === 'primary'));
+  assert.ok(f.last().entities.some(e => e.type === 'bold'));
+  assert.doesNotMatch(JSON.stringify(f.last()), /rewardsAdmin/);
+  await f.say('/admin');
+  assert.match(JSON.stringify(f.buttons()), /rewardsAdmin=1/);
+  await f.say('/orders', buyer);
+  assert.match(JSON.stringify(f.buttons()), /orders=1/);
+  await f.say('/wheel', buyer);
+  assert.match(f.last().text, /недел/i);
+  assert.match(f.last().text, /супер/i);
+  await f.say('/giveaways', buyer);
+  assert.match(JSON.stringify(f.buttons()), /giveaways=1/);
+  assert.doesNotMatch(JSON.stringify(f.last()), /rewardsAdmin/);
+});
+
+test('referral code is read only from a valid private start command, share button uses this client number', async () => {
+  const registrations = [];
+  const f = fixture({
+    getBotName: () => 'shopp66_bot',
+    async registerUser(from, ref) { registrations.push([from.id, ref]); return { no: '10058' }; }
+  });
+  await f.say('/start ref_10001', buyer);
+  await f.say('/start ref_10001/xx', buyer);
+  await f.say('ref_10001', buyer);
+  await f.say('/start ref_10001', buyer, { chat: { id: -22, type: 'group' } });
+  await f.say('/bonus', buyer);
+  assert.deepEqual(registrations.filter(x => !!x[1]), [[buyer, '10001']]);
+  assert.match(f.last().text, /https:\/\/t.me\/shopp66_bot\?start=ref_10058/);
+  assert.match(decodeURIComponent(f.buttons().find(b => b.url?.startsWith('https://t.me/share/url')).url), /ref_10058/);
+});
+
+test('perfume wizard skips size and color, keeps every photo, accepts image documents and removes the last photo', async () => {
+  let index = 0;
+  const f = fixture({ savePhoto: async () => '/media/' + (++index) });
+  await f.say('/add');
+  await f.say('Древесный аромат');
+  await f.tap(/^Духи$/);
+  await f.say('99.90');
+  await f.say('15');
+  for (let i=0;i<12;i++) {
+    await f.say(undefined, owner, { photo: [{file_id: 'p' + i, width: 1200, height: 900}] });
+  }
+  assert.match(f.last().text, /12/);
+  await f.say(undefined, owner, {document:{file_id:'bad',mime_type:'application/pdf'}});
+  assert.equal(index,12);
+  await f.say(undefined, owner, {document:{file_id:'d',mime_type:'image/png',file_size:11*1024*1024}});
+  assert.equal(index,13);
+  await f.tap(/Убрать последнее/);
+  await f.tap(/Дальше/);
+  await f.say('Мой бренд');
+  assert.doesNotMatch(f.last().text, /размеры|цвета/i);
+  assert.match(f.last().text, /объём|аромат/i);
+  await f.tap(/Пропустить/);
+  await f.say('50 мл, древесный');
+  await f.say('5');
+  await f.tap(/Опубликовать/);
+  assert.equal(f.products[0].images.length,12);
+  assert.equal(f.products[0].description, '50 мл, древесный');
+  assert.equal(f.products[0].sizes, undefined);
+  assert.equal(f.products[0].colors, undefined);
+});
+
+test('category specific prompts and shoe size options avoid irrelevant fields', async () => {
+  for (const [section, sub, words] of [
+    [/Обувь/, null, /размеры обуви/i], [/Техника/, null, /устройств|цвет/i],
+    [/Одежда/, /Штаны/, /талии|W30/], [/Одежда/, /Куртки/, /куртки|пуховик/i],
+    [/Одежда/, /Аксессуары/, /цвет/i]
+  ]) {
+    const f=fixture();
+    await f.say('/add');await f.say('Тест');await f.tap(section);
+    if(sub) await f.tap(sub);
+    await f.say('100');await f.tap(/Пропустить/);await f.say('Бренд');
+    assert.match(f.last().text,words);
+  }
+});
+
+test('receipts show the chosen account, redeemed bonuses and gift and never reveal an unrelated account', async () => {
+  const f=fixture({read:async()=>({payments:{card:'legacy',crypto:'old-crypto'}})});
+  await f.bot.notifyOrder({...order,payment:'card',paymentLabel:'Банк Пример',paymentDetails:'ЕРИП тест',bonusSpent:5,giftDiscount:2, status:'new'});
+  const msg=f.messages().find(m=>String(m.chat_id)===String(buyer));
+  assert.match(msg.text,/Банк Пример/);assert.match(msg.text,/ЕРИП тест/);
+  assert.match(msg.text,/бонус/i);assert.match(msg.text,/подар/i);
+  assert.doesNotMatch(msg.text,/legacy|old-crypto/);
+  assert.ok(msg.reply_markup.inline_keyboard.flat().some(b=>b.web_app?.url.includes('orders=1')));
+});
+
+test('China pending receipt asks the buyer to enter the price, links to the correct order and displays only selected network', async()=>{
+  const f=fixture({read:async()=>({rates:{USD:3,RUB:28},payments:{crypto:'all networks'}})});
+  const req={id:'CN-A1',userId:String(buyer),status:'pending',items:[{kg:.6,cny:null}],kg:.6,shipping:12,rate:.5,goods:null,total:null};
+  await f.bot.notifyChina(req);
+  const forUser=()=>f.messages().filter(m=>String(m.chat_id)===String(buyer)).at(-1);
+  assert.match(forUser().text,/введите|укажите/i);
+  assert.ok(forUser().reply_markup.inline_keyboard.flat().some(b=>b.web_app?.url===url+'/?orders=1&chinaId=CN-A1'));
+  await f.bot.notifyQuote({...req,status:'confirmed',total:62,goods:50,cny:100,payment:'crypto',paymentLabel:'TestNet',paymentDetails:'wallet-example'});
+  assert.match(forUser().text,/TestNet/);assert.match(forUser().text,/wallet-example/);assert.doesNotMatch(forUser().text,/all networks/);
+});
+
+test('cancellation and a pending cancellation have distinct receipts for owner and customer', async () => {
+  const f = fixture();
+  for (const pending of [true, false]) {
+    const cancelled = { ...order, paid: pending, status: pending ? 'sent' : 'cancelled',
+      cancelRequested: pending, cancelReason: 'Ошибка с размером', customerNo: 577 };
+    await f.bot.notifyCancellation(cancelled);
+    const latest = f.messages().slice(-2);
+    const own = latest.find(m => String(m.chat_id) === String(owner));
+    const customer = latest.find(m => String(m.chat_id) === String(buyer));
+    for (const m of latest) {
+      assert.match(m.text, pending ? /запрос на отмену/i : /заказ отменён/i);
+      assert.match(m.text, /Ошибка с размером/);
+      assert.ok(m.text.includes(order.id));
+      assert.ok(!m.text.includes(order.phone));
+    }
+    assert.ok(own.reply_markup.inline_keyboard.flat().some(b => b.url === 'https://t.me/test_user'));
+    assert.match(JSON.stringify(own), /admin=1/);
+    assert.doesNotMatch(JSON.stringify(customer), /admin=1/);
+    assert.match(JSON.stringify(customer), /orders=1/);
+  }
+});
+
+test('photo album refreshes the same counter and buttons without losing files during edits', async () => {
+  const sent = [];
+  let messageId = 100;
+  const f = fixture({
+    async fetchImpl(target, init) {
+      const method = target.split('/').pop();
+      const payload = JSON.parse(init.body);
+      if (method === 'answerCallbackQuery') return Response.json({ok:true,result:true});
+      const result = { ...payload, message_id: payload.message_id || ++messageId };
+      sent.push({ method, ...result });
+      return Response.json({ok:true,result});
+    }
+  });
+  const click = pattern => f.press(sent.at(-1).reply_markup.inline_keyboard.flat().find(b => pattern.test(b.text)).callback_data);
+  await f.say('/add');
+  await f.say('Тест');
+  await click(/Обувь/);
+  await f.say('90');
+  for (let i=0; i<3; i++) {
+    await f.say(undefined, owner, { media_group_id:'album-a', photo:[{ file_id:'p' + i, width:900, height:1200 }] });
+  }
+  assert.deepEqual(sent.slice(-3).map(m => m.method), ['sendMessage', 'editMessageText', 'editMessageText']);
+  assert.equal(new Set(sent.slice(-3).map(m => m.message_id)).size, 1);
+  assert.match(sent.at(-1).text, /фото · 3/);
+  await click(/К проверке/);
+  await click(/Опубликовать/);
+  assert.equal(f.products[0].images.length, 3);
+});
+
+test('zero stock archived product is marked as hidden and an old share link cannot reopen it', async () => {
+  const hidden = { id:'1a0ee884-b3c1-443b-a7cc-f128493b12ea', name:'Тест скрытый', active:true, stock:0, preorder:false };
+  const f = fixture({read: async () => ({ products:[hidden] })});
+  await f.say('/start p_' + hidden.id, buyer);
+  assert.doesNotMatch(f.last().text, /Тест скрытый/);
+  const a = fixture();
+  await a.say('/add');
+  await a.say('Тест');
+  await a.tap(/Техника/);
+  await a.say('50');
+  for (let i=0; i<4; i++) await a.tap(/Пропустить/);
+  await a.say('0');
+  await a.tap(/Сохранить в архиве/);
+  assert.equal(a.products[0].stock, 0);
+  assert.match(a.last().text, /архиве/);
+});
+
+test('bonus and wheel summaries use customer balances and current owner settings', async () => {
+  const state = {
+    benefits: {
+      accounts: { [buyer]: {funds: 340, credits: 3, coupons: []} }, refs:{ 123:String(buyer) },
+      rules: { weekly:{enabled:false}, super:{enabled:true}, threshold:75, referralPercent:8 }
+    }
+  };
+  const f = fixture({read:async () => state});
+  await f.say('/bonus', buyer);
+  assert.match(f.last().text, /3,40 BYN/);
+  assert.match(f.last().text, /8%/);
+  await f.say('/wheel', buyer);
+  assert.match(f.last().text, /75,00 BYN/);
+  assert.match(f.last().text, /приостановлено/i);
+  assert.match(f.last().text, /попыток · 3/i);
+  await f.say('/bonus', owner);
+  assert.doesNotMatch(f.last().text, /3,40 BYN/);
+});
+
+test('a zero balance after paying with bonuses never requests a second payment', async () => {
+  const f = fixture();
+  await f.bot.notifyOrder({ ...order, payment:'card', paymentDetails:'do-not-show', total:0, bonusSpent:152.10 });
+  const user = f.messages().find(m => String(m.chat_id) === String(buyer));
+  assert.doesNotMatch(user.text, /do-not-show/);
+  assert.match(user.text, /доплата не требуется/i);
 });

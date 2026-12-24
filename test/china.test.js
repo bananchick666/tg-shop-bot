@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const sharp = require('sharp');
-const { estimate, quote } = require('../lib/china');
+const { estimate, quote, totals } = require('../lib/china');
 
 const item = {
   url: 'https://item.taobao.com/item.htm?id=1234',
@@ -33,10 +33,36 @@ test('quote handles decimal strings, cents and weights in grams, order price rou
   assert.equal(quote([{ ...item, cny: 100, kg: 0.2 }], 2).total, 204);
 });
 
-test('refuses incomplete, oversized, malformed or unsafe submissions before reading any photo', async () => {
+test('123 positions with different prices and weights are combined without per-batch rounding or a total weight cap', () => {
+  const rows = Array.from({ length: 123 }, (_, i) => ({
+    ...item, url: item.url + i, cny: i + 1.01, kg: (i + 1) / 5,
+  }));
+  const result = quote(rows, 0.5);
+  assert.equal(result.items.length, 123);
+  assert.equal(result.cny, 7627.23);
+  assert.equal(result.goods, 3813.62);
+  assert.equal(result.kg, 1525.2);
+  assert.equal(result.shipping, 30504);
+  assert.equal(result.total, 34317.62);
+  assert.deepEqual(totals(rows, 0.5), result);
+  const incomplete = rows.map((row, i) => i % 7 ? row : { ...row, cny: null });
+  assert.deepEqual(totals(incomplete, 0.5), {
+    items: incomplete, rate: 0.5, kg: 1525.2, shipping: 30504, cny: null, goods: null, total: null,
+  });
+});
+
+test('estimate reads more than five positions in one request', {timeout: 30000}, async () => {
+  const photo = await shot(['CNY 99.00']);
+  const result = await estimate(Array(6).fill(item), async () => photo, 0.5);
+  assert.equal(result.items.length, 6);
+  assert.equal(result.cny, 594);
+  assert.equal(result.total, 357);
+});
+
+test('refuses incomplete, malformed or unsafe submissions before reading any photo', async () => {
   let reads = 0;
   const read = async () => { reads++; };
-  for (const invalid of [null, [], [null], Array(6).fill(item), [{}], [{ photo: item.photo }], [{ url: item.url }],
+  for (const invalid of [null, [], [null], [{}], [{ photo: item.photo }], [{ url: item.url }],
     ...['file:///etc/hosts', 'http://example.cn', 'https://login:pass@taobao.com',
       'https://shop.cn/a b', 'https://shop.cn/\nabc', 'javascript:1', 'https://localhost/', 'https://127.0.0.1/']
       .map(url => [{ ...item, url }]),
@@ -104,4 +130,92 @@ test('full-width currency on a mobile screenshot, with explicit shipping weight'
   assert.equal(result.kg, 0.55);
   assert.equal(result.shipping, 11);
   assert.equal(result.total, 210.5);
+});
+
+test('link price fallback follows only canonical Chinese marketplace product paths and strips tracking', async()=>{
+  const {productPage,productUrl}=require('../lib/price-links');
+  const target='https://item.taobao.com/item.htm?spm=123&id=644400001233&extra_secret=abc#tracking';
+  assert.equal(productUrl(target),'https://item.taobao.com/item.htm?id=644400001233');
+  assert.equal(productUrl('https://detail.1688.com/offer/738422113322.html?abc=1'),'https://detail.1688.com/offer/738422113322.html');
+  for(const bad of ['https://item.taobao.com.invalid/item.htm?id=34567899','https://user@item.taobao.com/item.htm?id=12345678',
+      'https://item.taobao.com:8080/item.htm?id=44445678','https://item.taobao.com/missing','https://127.0.0.1/','http://item.taobao.com/item.htm?id=12345678']){
+    assert.equal(productUrl(bad),null);
+  }
+  const fixture='<meta content="CNY" property="product:price:currency"><meta property="product:price:amount" content="92.50"><title>牛仔裤</title>';
+  let requests=[];
+  const page=await productPage(target,{fetchImpl:async(url,params)=>{
+    requests.push(url);
+    assert.equal(params.redirect,'manual');
+    return new Response(fixture,{headers:{'content-type':'text/html'}});
+  }});
+  assert.equal(page.cny,92.5);assert.match(page.text,/牛仔裤/);
+  assert.deepEqual(requests,['https://item.taobao.com/item.htm?id=644400001233']);
+  requests=[];
+  const redirected=await productPage(target,{fetchImpl:async url=>{
+    requests.push(url);
+    return Response.redirect('https://other.invalid/nothing');
+  }});
+  assert.equal(redirected,null);assert.equal(requests.length,1);
+});
+test('link metadata requires unambiguous yuan currency and price, enforces size cap',async()=>{
+  const {parseProduct,productPage}=require('../lib/price-links');
+  const json=offers=>'<script type="application/ld+json">'+JSON.stringify({'@type':'Product',name:'跑鞋',offers})+'</script>';
+  const good={priceCurrency:'CNY',price:'12.50'};
+  assert.equal(parseProduct(json(good)).cny,12.5);
+  for(const values of [[good,{...good,price:14}],{price:35},{priceCurrency:'JPY',price:'9500'},{...good,price:'1-999'}]){
+    assert.equal(parseProduct(json(values)).cny,null);
+  }
+  assert.equal(await productPage('https://item.jd.com/123456789.html',{fetchImpl:async()=>new Response(json(good),{headers:{'content-type':'text/html','content-length':'1000000000'}})}),null);
+});
+test('category clues in image or URL, customer-selected type and label weight produce different shipping estimates',()=>{
+  const {weightFor}=require('../lib/china');
+  assert.equal(weightFor('https://item.taobao.com/item.htm','男士板鞋').kg,1.1);
+  assert.equal(weightFor('https://example.org/пуховик','').kg,1.4);
+  assert.equal(weightFor('https://example.org/products','蓝牙耳机').kg,0.15);
+  assert.equal(weightFor('https://example.org/products','', 'perfume').kg,0.45);
+  assert.equal(weightFor('https://example.org/products','净重 450 克','shoes').kg,0.45);
+});
+test('mobile screenshot with compact decimal yuan price and a coloured bar', {timeout:30000},async()=>{
+  const img=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="2300">'+
+    '<rect width="100%" height="100%" fill="white"/><rect x="0" y="0" width="1080" height="1240" fill="#ddd"/>'+
+    '<rect x="0" y="1240" width="1080" height="190" fill="#e3331a"/>'+
+    '<text x="54" y="1360" font-family="DejaVu Sans" font-size="71" font-weight="bold" fill="#fff">¥9.9</text>'+
+    '<text x="20" y="1570" font-family="DejaVu Sans" font-size="43">Sports T-shirt</text></svg>')).webp({quality:79}).toBuffer();
+  const r=await estimate([item],async()=>img,0.5);
+  assert.equal(r.items[0].cny,9.9);
+  assert.equal(r.items[0].priceSource,'photo');
+  assert.equal(r.items[0].kg,0.3);
+});
+
+test('unreadable image uses a single trusted metadata amount and title, unsupported links prompt for user input', {timeout:30000}, async()=>{
+  const screenshot=await sharp({create:{width:720,height:540,channels:3,background:'white'}}).png().toBuffer();
+  const urls=[];
+  const fetchImpl=async url=>{
+    urls.push(url);
+    return new Response('<title>羽绒服 · 2026</title><meta itemprop="priceCurrency" content="CNY"><meta itemprop="price" content="299.90">',
+      {headers:{'content-type':'text/html; charset=utf-8'}});
+  };
+  const estimateResult=await estimate([
+    {...item,url:'https://detail.tmall.com/item.htm?spm=ignored&id=12345678'},
+    {...item,url:'https://example.org/item-A',kind:'shoes'},
+  ],async()=>screenshot,0.5,{fetchImpl});
+  assert.deepEqual(urls,['https://detail.tmall.com/item.htm?id=12345678']);
+  assert.equal(estimateResult.items[0].cny,299.9);
+  assert.equal(estimateResult.items[0].priceSource,'link');
+  assert.equal(estimateResult.items[0].kg,1.4);
+  assert.equal(estimateResult.items[1].cny,null);
+  assert.equal(estimateResult.items[1].weightSource,'type');
+  assert.equal(estimateResult.items[1].kg,1.1);
+  assert.equal(estimateResult.total,null);
+  assert.equal(estimateResult.shipping,50);
+});
+test('a prominent discount beside a second price still asks the shopper to verify', {timeout:30000}, async()=>{
+  const img = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1800">'+
+    '<rect width="100%" height="100%" fill="white"/><rect x="0" y="0" width="1080" height="930" fill="#ddd"/>'+
+    '<rect x="0" y="950" width="1080" height="170" fill="#e3331a"/>'+
+    '<text x="54" y="1065" font-family="DejaVu Sans" font-size="80" font-weight="bold" fill="#fff">¥129.9</text>'+
+    '<text x="54" y="1220" font-family="DejaVu Sans" font-size="43" fill="#666">¥179.90</text></svg>')).webp({quality:79}).toBuffer();
+  const r=await estimate([item],async()=>img,0.5);
+  assert.equal(r.items[0].cny,null);
+  assert.equal(r.total,null);
 });
