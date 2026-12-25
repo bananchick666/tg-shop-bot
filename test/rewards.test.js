@@ -420,3 +420,32 @@ test('draw receipt is fixed and private audit is visible only to owner; fulfillm
  assert.equal((await call('53','')).draws[0].winners[0].fulfilledAt,undefined);
  await call('51','/admin/draws/'+draw.id,null,409,'DELETE');
 });
+
+test('percentage discounts apply only to unit prices up to and including 100 BYN',()=>{
+ const s=init(),buyer={id:52},rules=r.config(s);
+ r.configure(s,{...rules,weekly:{enabled:true,prizes:[{kind:'discount',amount:20,weight:90},{kind:'none',amount:0,weight:10}]}});
+ const coupon=r.spin(s,'52','weekly','limit-100-test',start,()=>0);
+ const max=upsertProduct(s,{name:'Ровно 100',category:'tech',price:100,stock:10});
+ const below=upsertProduct(s,{name:'99.99',category:'tech',price:99.99,stock:10});
+ const over=upsertProduct(s,{name:'100.01',category:'tech',price:100.01,stock:10});
+ const expensive=upsertProduct(s,{name:'200',category:'tech',price:200,stock:10});
+ const sample=upsertProduct(s,{name:'Парфюм',category:'perfume',price:200,samplePrice:99,stock:10});
+ const request={requestId:'limit-100-order',delivery:'pickup',payment:'cash',code:coupon.code};
+ assert.equal(r.config(s).discountItemLimit,100);
+ assert.throws(()=>checkout(s,{...request,items:[{id:over.id}]},buyer,start),{status:409});
+ assert.ok(r.coupon(s,'52',coupon.code,start));assert.equal(s.products.find(p=>p.id===over.id).stock,10);
+ const rows=[{id:max.id,qty:2},{id:below.id},{id:over.id},{id:expensive.id},{id:sample.id,sample:true}];
+ // Eligible = 398.99 BYN; expensive = 300.01 BYN; total = 699 BYN.
+ const order=checkout(s,{...request,items:rows,expectedTotal:619.2},buyer,start).order;
+ assert.equal(order.total,619.2);
+ assert.equal(order.discountAmount,79.8);
+ assert.equal(checkout(s,{...request,items:rows},buyer,start).order.total,619.2);
+ assert.equal(r.coupon(s,'52',coupon.code,start),null);
+ // Manually created percent promocodes follow the same product-price policy.
+ const {upsertPromo}=require('../lib/shop');
+ upsertPromo(s,{code:'TEST10',discount:10});
+ assert.throws(()=>checkout(s,{...request,requestId:'promo-100-expensive',code:'TEST10',items:[{id:expensive.id}]},buyer,start),{status:409});
+ assert.equal(s.promos.find(p=>p.code==='TEST10').used,0);
+ const fromPromo=checkout(s,{...request,requestId:'promo-100-mixed',code:'TEST10',items:[{id:max.id},{id:over.id}]},buyer,start).order;
+ assert.equal(fromPromo.total,190.01);assert.equal(fromPromo.discountAmount,10);
+});

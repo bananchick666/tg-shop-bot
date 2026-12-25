@@ -87,7 +87,7 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
     return `<div class="rw-nav${admin?' rw-owner':''}">${tabs.map(k=>`<button type="button" data-rw="tab:${k}" aria-pressed="${tab===k}">${e(names[k])}</button>`).join('')}</div>`;
   }
   const alert=`<div role="alert" class="rw-error"></div>`;
-  function couponTerms(c){return [c.expiresAt?'Действует до '+date(c.expiresAt)+' по Минску':''].filter(Boolean).map(t=>`<small>${e(t)}</small>`).join('')}
+  function couponTerms(c){return [c.discount>0?'На товары до '+byn(data.rules.discountItemLimit??100)+' включительно':'',c.expiresAt?'Действует до '+date(c.expiresAt)+' по Минску':''].filter(Boolean).map(t=>`<small>${e(t)}</small>`).join('')}
   function couponButton(c){return btn('coupon:'+c.code,'Применить в корзине','shopping-bag','rw-btn rw-apply')}
   function winnings(){
     if(!prize)return '';
@@ -109,7 +109,7 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
         `<p class="rw-when">${e(next)}</p>`}
       </div></div>${alert}
       <div class="rw-block"><h2>Призы и шансы</h2>${rule.prizes.map(p=>line(prizeLabel(p),fmt(p.weight)+'%')).join('')}
-      <p>Новые промокоды действуют на один заказ в течение ${data.rules.couponDays} дней. Процентная скидка применяется целиком к сумме товаров. Полученные призы и история начислений сохраняются в разделе «Мои бонусы».</p></div>`;
+      <p>Новые промокоды действуют на один заказ в течение ${data.rules.couponDays} дней. Процентная скидка действует полностью на товары стоимостью до ${byn(data.rules.discountItemLimit??100)} за единицу включительно. Полученные призы и история начислений сохраняются в разделе «Мои бонусы».</p></div>`;
   }
   function wallet(){
     if(guest)return guestNotice();

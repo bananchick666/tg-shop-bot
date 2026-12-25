@@ -240,6 +240,39 @@ function signed(id){
  await load(customer,'/?giveaways=1','.rw-prize-winner');
  assert.match(await customer.locator('.rw-prize-winner').innerText(),/Выдан ·/);
  assert.equal(await customer.locator('.rw-prize-winner [data-rw]').count(),0);
+ // Percent promo: exactly 100 qualifies; 100.01 does not. Mixed cart
+ // totals must match the checkout API and no coupon is spent on ineligible items.
+ const priceLimit=await db.transact(s=>{
+   const {upsertProduct,upsertPromo}=require('../lib/shop');
+   const max=upsertProduct(s,{name:'Тест 100',category:'tech',price:100,stock:10});
+   const over=upsertProduct(s,{name:'Тест 100.01',category:'tech',price:100.01,stock:10});
+   upsertPromo(s,{code:'LIMIT20',discount:20});
+   return {max:max.id,over:over.id};
+ });
+ const buyer112=await newPage(112);
+ await load(buyer112,'/?product='+priceLimit.over,'#product button.primary');
+ await buyer112.locator('#product button.primary').click();
+ await buyer112.locator('#sheet [data-act="cart"]').click();
+ await wait(buyer112,'#promo [name=code]');
+ await buyer112.locator('#promo [name=code]').fill('LIMIT20');
+ await buyer112.locator('#promo button').click();
+ await wait(buyer112,'[data-act="no-promo"]');
+ assert.match(await buyer112.locator('#root').innerText(),/Добавьте подходящий товар или уберите промокод/);
+ await buyer112.locator('[data-act="checkout"]').click();
+ assert.equal(await buyer112.locator('#checkout').count(),0);
+ assert.equal((await db.read()).promos.find(p=>p.code==='LIMIT20').used,0);
+ await load(buyer112,'/?product='+priceLimit.max,'#product button.primary');
+ await buyer112.locator('#product button.primary').click();
+ await buyer112.locator('#sheet [data-act="cart"]').click();
+ await wait(buyer112,'[data-act="checkout"]');
+ assert.match(await buyer112.locator('.summary').innerText(),/180[,.]01/);
+ await buyer112.locator('[data-act="checkout"]').click();
+ await wait(buyer112,'#checkout');
+ await buyer112.locator('#checkout input[type=checkbox][required]').check();
+ await buyer112.locator('#checkout button.primary').click();
+ await wait(buyer112,'#root .success');
+ const mixed=(await db.read()).orders.find(o=>o.userId==='112');
+ assert.equal(mixed.total,180.01);assert.equal(mixed.discountAmount,20);
  assert.deepEqual(errors,[]);
  console.log('UI smoke passed:',checks,'viewport/page/theme checks; China checkout/cancellation, catalog checkout, verified review, size chart, saved address, repeat-to-cart, weekly prize and multi-channel checklist, giveaway closure and prize fulfillment via UI; zero JS exceptions');
  }finally{await browser?.close();server.close();}

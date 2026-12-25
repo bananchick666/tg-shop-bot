@@ -386,6 +386,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
           ${input('Скидка, %', 'discount', p.discount, 'type="number" inputmode="numeric" min="1" max="100" required')}
           ${input('Лимит применений', 'limit', p.limit, 'type="number" inputmode="numeric" min="1" max="1000000" placeholder="Без лимита"')}
         </div>
+        <p>Процентная скидка действует только на товары до 100 BYN за единицу включительно.</p>
         ${input('Последний день действия', 'expires', p.expires, 'type="date"')}
         <p>Даты указаны по Минску. Оставьте дату пустой для бессрочного промокода.</p>
         ${toggle('Активен', 'active', p.active !== false)}
