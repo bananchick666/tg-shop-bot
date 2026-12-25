@@ -280,3 +280,33 @@ test('China quote calculates quantity, shipping and commission in cents with fro
   const old=quote([{...item,cny:20.2,kg:.15}],.5);
   assert.equal(old.total,13.1);assert.equal(old.shipping,3);
 });
+
+test('variant-sheet item clues allow a logo-shaped prefix but still require size context',()=>{
+ const {weightFor}=require('../lib/china');
+ assert.equal(weightFor('https://example.org/item','Select specs Color Classification Size (5) OPSD').kg,.15);
+ assert.equal(weightFor('https://example.org/item','PSD').weightSource,'default');
+ assert.equal(weightFor('https://example.org/item','Select specs Color Classification Size (5)').weightSource,'default');
+});
+test('variant-sheet multiple different prices or a price range remain manual',()=>{
+ const {priceCandidates}=require('../lib/china');
+ assert.equal(priceCandidates('Select specs\nColor Classification\n¥20.2\n¥30.2\nSize (5)').cny,null);
+ assert.equal(priceCandidates('Select specs\n¥20-30\nSize (5)').cny,null);
+ assert.equal(priceCandidates('Select specs\n直降 8.7 元\nSize (5)').cny,null);
+});
+
+test('compact low-CPU OCR accepts corroborated explicit price only, never lone digits, ambiguous options or blurry decimal',()=>{
+ const {compactSpecResult}=require('../lib/china');
+ const link='https://mobile.yangkeduo.com/goods1.html?ps=example';
+ const result=(lines,token='¥20.2',confidence=85)=>compactSpecResult({
+  text:'Select specs\nColor Classification\nPSD\nSize (5)\n'+lines,
+  tsv:'5\t1\t1\t1\t1\t1\t0\t0\t20\t20\t'+confidence+'\t'+token
+ },link);
+ assert.equal(result('¥20.2\nRed ¥20.2').cny,20.2);
+ assert.equal(result('¥20.2\nRed Y20.2').cny,20.2);
+ assert.equal(result('¥20.2'),null);
+ assert.equal(result('Y20.2\nRed Y20.2','Y20.2'),null);
+ assert.equal(result('¥20.2\nRed Y202'),null);
+ assert.equal(result('¥20.2\nRed ¥20.2\nBlack ¥30.2'),null);
+ assert.equal(result('¥20.2\nRed ¥20.2', '¥20.2',30),null);
+ assert.equal(result('¥20-30\nRed ¥20.2'),null);
+});

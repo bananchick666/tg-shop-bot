@@ -236,8 +236,8 @@ test('owner can configure Nothing (0) as a real zero reward without granting cou
 
 test('conservative default odds migrate only unchanged legacy prize lists and leave explicit settings alone',()=>{
   const s=init(),fresh=r.config(s);
-  assert.deepEqual(fresh.weekly.prizes.map(p=>[p.kind,p.amount,p.weight]),[['none',0,75],['discount',5,20],['discount',10,5]]);
-  assert.deepEqual(fresh.super.prizes.map(p=>[p.kind,p.amount,p.weight]),[['none',0,70],['discount',5,22],['discount',20,3],['bonus',10,3],['gift',10,2]]);
+  assert.deepEqual(fresh.weekly.prizes.map(p=>[p.kind,p.amount,p.weight]),[['none',0,60],['discount',5,30],['discount',10,10]]);
+  assert.deepEqual(fresh.super.prizes.map(p=>[p.kind,p.amount,p.weight]),[['none',0,55],['discount',5,30],['discount',20,8],['bonus',10,4],['gift',10,3]]);
   useLegacyWheels(s);const legacy=r.config(s);
   delete s.benefits.rulesRevision;
   s.benefits.rules.referralPercent=6;s.benefits.rules.threshold=60;s.benefits.rules.weekly.enabled=false;
@@ -251,17 +251,40 @@ test('conservative default odds migrate only unchanged legacy prize lists and le
   assert.deepEqual(r.config(s),legacy);
 });
 
-test('owner-requested odds migration replaces both prize lists once while preserving flags, settings and future edits',()=>{
- const rewards=require('../lib/rewards'),s=require('../lib/shop').initialState();
- rewards.configure(s,{referralPercent:7,threshold:60,weekly:{enabled:false,prizes:[{kind:'discount',amount:5,weight:35},{kind:'bonus',amount:1,weight:65}]},super:{enabled:true,prizes:[{kind:'gift',amount:5,weight:10},{kind:'discount',amount:10,weight:90}]}});
- assert.equal(rewards.applyRecommendedOdds(s),true);
- const r=rewards.config(s);
- assert.equal(r.referralPercent,7);assert.equal(r.threshold,60);assert.equal(r.weekly.enabled,false);
- assert.deepEqual(r.weekly.prizes,[{kind:'none',amount:0,weight:75},{kind:'discount',amount:5,weight:20},{kind:'discount',amount:10,weight:5}]);
- assert.equal(r.super.prizes.find(p=>p.kind==='none').weight,70);
- rewards.configure(s,{...r,weekly:{enabled:true,prizes:[{kind:'none',amount:0,weight:80},{kind:'discount',amount:5,weight:20}]}});
- assert.equal(rewards.applyRecommendedOdds(s),false);
- assert.equal(rewards.config(s).weekly.prizes[0].weight,80);
+test('2.2.1 migration improves only standard prize sets and removes monetary cap, preserving other terms',()=>{
+ const old={referralPercent:7,threshold:60,couponDays:7,maxDiscount:10,
+   weekly:{enabled:true,prizes:[{kind:'none',amount:0,weight:75},{kind:'discount',amount:5,weight:20},{kind:'discount',amount:10,weight:5}]},
+   super:{enabled:true,prizes:[{kind:'none',amount:0,weight:70},{kind:'discount',amount:5,weight:22},{kind:'discount',amount:20,weight:3},{kind:'bonus',amount:10,weight:3},{kind:'gift',amount:10,weight:2}]}};
+ const s=init();s.migrations={rewardOdds212:true};
+ r.configure(s,old);
+ s.benefits.rules.maxDiscount=10; // prior release record
+ const issued=r.spin(s,'52','weekly','old-cap-221',start,()=>95);
+ const a=s.benefits.accounts['52'];
+ a.coupons[0].maxDiscount=10; a.spins[0].maxDiscount=10;
+ s.benefits.rules.weekly.enabled=false;
+ assert.equal(r.applyRecommendedOdds(s),true);
+ const current=r.config(s);
+ assert.equal(current.referralPercent,7);assert.equal(current.threshold,60);assert.equal(current.weekly.enabled,false);
+ assert.equal(current.couponDays,7);assert.equal(current.maxDiscount,undefined);
+ assert.deepEqual(current.weekly.prizes.map(p=>p.weight),[60,30,10]);
+ assert.deepEqual(current.super.prizes.map(p=>p.weight),[55,30,8,4,3]);
+ assert.equal(r.coupon(s,'52',issued.code,start).expiresAt,issued.expiresAt);
+ assert.equal(r.summary(s,'52',start).coupons[0].maxDiscount,undefined);
+ assert.equal(r.spin(s,'52','weekly','old-cap-221',start).maxDiscount,undefined);
+ r.configure(s,{...current,weekly:{...current.weekly,enabled:true}});
+ const next=r.spin(s,'52','weekly','new-cap-221',start+week,()=>95);
+ assert.equal(next.maxDiscount,undefined);
+ r.configure(s,{...current,maxDiscount:12,weekly:{enabled:true,prizes:[{kind:'none',amount:0,weight:80},{kind:'discount',amount:5,weight:20}]}});
+ assert.equal(r.applyRecommendedOdds(s),false);
+ assert.equal(r.config(s).weekly.prizes[0].weight,80);
+ assert.equal(r.config(s).maxDiscount,undefined);
+ const custom=init();
+ const customWeekly={enabled:false,prizes:[{kind:'none',amount:0,weight:90},{kind:'discount',amount:10,weight:10}]};
+ r.configure(custom,{...old,weekly:customWeekly,maxDiscount:12});
+ assert.equal(r.applyRecommendedOdds(custom),true);
+ assert.deepEqual(r.config(custom).weekly,customWeekly);
+ assert.deepEqual(r.config(custom).super.prizes.map(p=>p.weight),[55,30,8,4,3]);
+ assert.equal(r.config(custom).maxDiscount,undefined);
 });
 
 test('multiple public channels normalize safely, unique random permutation has no duplicates',()=>{
@@ -325,37 +348,33 @@ test('multi-channel giveaway verifies every channel, freezes draw order after de
 });
 
 
-test('new coupon lifetime and cap are fixed at issue, old coupon rights and confirmed orders remain unchanged',()=>{
+test('full percentage applies to new and previously capped coupons, lifetime and existing orders unchanged',()=>{
  const s=init(),rules=r.config(s),buyer={id:52};
  r.configure(s,{...rules,couponDays:7,maxDiscount:5,weekly:{enabled:true,prizes:[{kind:'discount',amount:20,weight:90},{kind:'none',amount:0,weight:10}]}});
  const prize=r.spin(s,'52','weekly','cap-0001',start,()=>0);
- const legacy={code:'WHEEL-RLEGACY',discount:20,kind:'discount',amount:20,label:'Скидка 20%',used:false};
+ const legacy={code:'WHEEL-RLEGACY',discount:20,kind:'discount',amount:20,label:'Скидка 20%',used:false,maxDiscount:5};
  s.benefits.accounts['52'].coupons.push(legacy);
  const product=upsertProduct(s,{name:'Тест',category:'tech',price:100,stock:10});
  const checkoutBody={requestId:'cap-order-001',items:[{id:product.id}],delivery:'pickup',code:prize.code};
  const {validatePromo}=require('../lib/shop');
  assert.equal(prize.expiresAt,start+7*86400000);
- assert.equal(prize.maxDiscount,5);
+ assert.equal(prize.maxDiscount,undefined);
  const checked=validatePromo(s,prize.code,52,start);
- assert.equal(checked.maxDiscount,5);assert.equal(checked.expiresAt,prize.expiresAt);
- assert.throws(()=>checkout(s,{...checkoutBody,expectedTotal:80},buyer,start),{status:409});
+ assert.equal(checked.maxDiscount,undefined);assert.equal(checked.expiresAt,prize.expiresAt);
+ assert.throws(()=>checkout(s,{...checkoutBody,expectedTotal:95},buyer,start),{status:409});
  r.configure(s,{...r.config(s),couponDays:1,maxDiscount:1});
- assert.equal(r.coupon(s,'52',prize.code,start).maxDiscount,5);
  assert.equal(r.coupon(s,'52',prize.code,start).expiresAt,start+7*86400000);
- const first=checkout(s,{...checkoutBody,expectedTotal:95},buyer,start).order;
- assert.equal(first.total,95);assert.equal(first.discountAmount,5);
+ const first=checkout(s,{...checkoutBody,expectedTotal:80},buyer,start).order;
+ assert.equal(first.total,80);assert.equal(first.discountAmount,20);
  assert.throws(()=>checkout(s,{...checkoutBody,requestId:'cap-order-002'},buyer,start),{status:409});
+ assert.equal(validatePromo(s,legacy.code,52,start).maxDiscount,undefined);
  const legacyOrder=checkout(s,{...checkoutBody,requestId:'cap-order-003',code:legacy.code},buyer,start+365*86400000).order;
  assert.equal(legacyOrder.total,80);
- // Reuse of the same request remains idempotent even after coupon expiry.
  assert.equal(checkout(s,checkoutBody,buyer,start+365*86400000).order.id,first.id);
  const next=r.spin(s,'52','weekly','cap-0002',start+week,()=>0);
- assert.equal(next.maxDiscount,1);assert.equal(r.coupon(s,'52',next.code,next.expiresAt),null);
+ assert.equal(next.maxDiscount,undefined);assert.equal(r.coupon(s,'52',next.code,next.expiresAt),null);
  assert.ok(!r.summary(s,'52',next.expiresAt).coupons.some(c=>c.code===next.code));
  assert.throws(()=>checkout(s,{...checkoutBody,requestId:'cap-order-004',code:next.code},buyer,next.expiresAt),{status:409});
- const risk=r.exposure(s,next.expiresAt);
- assert.equal(risk.expired,1);assert.equal(risk.pendingCoupon,25);
- assert.equal(risk.potential.weekly.maximum,1);
 });
 
 test('per-channel checklist never treats unknown membership as positive, and is only a snapshot, not an entry',async t=>{

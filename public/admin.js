@@ -1,6 +1,4 @@
-import {renderFinance} from './finance-admin.js';
 const tabs = {
-  finance: ['Финансы', 'banknote'],
   products: ['Товары', 'package'], orders: ['Заказы', 'shopping-bag'],
   china: ['Китай', 'truck'], clients: ['Клиенты', 'user-round'],
   reviews: ['Отзывы', 'star'], promos: ['Промокоды', 'ticket-percent'],
@@ -61,7 +59,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
   const empty = (glyph, title, caption = '') => `<div class="adm-empty">${icon(glyph, 38)}<b>${e(title)}</b>${caption ? `<p>${e(caption)}</p>` : ''}</div>`;
   const target = 'target="_blank" rel="noopener noreferrer"';
   const productCategories = Object.fromEntries(Object.entries(categories).filter(([id]) => ['shoes', 'clothes', 'tech', 'perfume'].includes(id)));
-  let data, editing = null, images = [], tab = 'finance', busy = false, dirty = false;
+  let data, editing = null, images = [], tab = 'products', busy = false, dirty = false;
   let filter = '', query = '', pageSize = 25;
 
   function setBusy(flag) {
@@ -88,8 +86,8 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
   }
 
   async function load() {
-    const [fresh,finance] = await Promise.all([api('/api/admin'),api('/api/admin/finance').catch(()=>null)]);
-    data = { orders: [], products: [], promos: [], clients: [], china: [], reviews: [], payments: {}, ...fresh, finance };
+    const fresh = await api('/api/admin');
+    data = { orders: [], products: [], promos: [], clients: [], china: [], reviews: [], payments: {}, ...fresh };
     if (!Array.isArray(data.clients)) data.clients = Object.values(data.clients || {});
     if (panel.isConnected) render();
   }
@@ -154,8 +152,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
           <p>Задайте условия участия, призы и дату завершения. Бот проверит условия и выберет победителей.</p>
           ${button('prizes', 'Управлять розыгрышами', 'gift', 'manage')}
         </div></div>`;
-    } else if (tab === 'finance') body.innerHTML = renderFinance(data.finance,{e,button,line,input,select,submit,money,when});
-    else if (tab === 'notifications') {
+    } else if (tab === 'notifications') {
       const labels={notifyOrder:'Новый заказ',notifyStatus:'Статус заказа',notifyCancellation:'Отмена',notifyChina:'Заявка из Китая',notifyQuote:'Подтверждённый расчёт',notifyPaymentClaim:'Сообщение об оплате',reply:'Уведомление покупателю'};
       const rows=(data.notifications||[]);
       body.innerHTML='<div class="adm-editor"><h2>Очередь Telegram</h2><p>Заказы сохранены. Система повторяет неудачные попытки после задержки. После неопределённого ответа Telegram отдельные сообщения могут повториться.</p>'+
@@ -260,10 +257,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         <h3>Цена и наличие</h3>
         <div class="adm-pair">${input('Цена, BYN', 'price', p.price, price + ' required')}
           ${input('Отливант, BYN', 'samplePrice', p.samplePrice, price)}
-          ${input('Себестоимость единицы, BYN', 'unitCost', p.unitCost, 'inputmode="decimal" maxlength="14" placeholder="Неизвестна"')}
-          ${input('Себестоимость отливанта, BYN', 'sampleUnitCost', p.sampleUnitCost, 'inputmode="decimal" maxlength="14" placeholder="Неизвестна"')}
           ${input('Остаток, шт.', 'stock', p.stock, 'type="number" inputmode="numeric" min="0" max="999999" placeholder="Без лимита"')}</div>
-        <p>Себестоимость видна только владельцу. Пустое поле = неизвестно, 0 = действительно бесплатно. Она зафиксируется в новых заказах.</p>
         ${toggle('Предзаказ при нулевом остатке', 'preorder', !!p.preorder)}
         <p>Пустой остаток означает, что количество не ограничено. При остатке 0 товар уйдёт в архив, если вы не включите предзаказ.</p>
         ${input('Размеры через запятую', 'sizes', p.sizes?.join(', '), 'placeholder="XS, S, M, L"')}
@@ -313,7 +307,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
     const shoe = current === 'shoes';
     const sizes = shoe || (current === 'clothes' && (sub !== 'accessories' ||
       (editing.subcategory === 'accessories' && editing.sizes?.length)));
-    for (const [name, visible] of [['subcategory', current === 'clothes'], ['samplePrice', perfume], ['sampleUnitCost', perfume], ['sizes', sizes]]) {
+    for (const [name, visible] of [['subcategory', current === 'clothes'], ['samplePrice', perfume], ['sizes', sizes]]) {
       const control = el('[name=' + name + ']');
       control.disabled = !visible;
       control.closest('label').hidden = control.disabled;
@@ -438,12 +432,6 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         ${o.bonusSpent > 0 ? line('Списано бонусами', '−' + money(o.bonusSpent)) : ''}
         ${o.source==='china'?line('Заявка из Китая',o.chinaId)+line('Товары',money(o.goods))+line('Доставка из Китая',money(o.shipping))+(o.commission?line('Комиссия магазина',money(o.commission)):''):''}
         ${line('Сумма заказа', money(o.total))}
-        ${line('Себестоимость зафиксированная при покупке',o.financeCost==null?'Неизвестна':money(o.financeCost))}
-        <form data-form="finance-cost" data-id="${e(o.id)}">
-          ${input('Фактические расходы на заказ целиком, BYN','actualCost',o.actualCost,'inputmode="decimal" maxlength="14" placeholder="Неизвестна / по стоимости товара"')}
-          <p>Укажите все фактические затраты на этот заказ, включая отдельную доставку, если она вам обошлась в деньги. Пустое поле возвращает исходную стоимость при покупке (если была известна).</p>
-          ${submit('Сохранить себестоимость')}
-        </form>
         ${line('Оплата', payment(o))}
         ${line('Статус оплаты',o.total===0?'Доплата не требуется':o.paid?'Оплата получена':o.paymentClaimAt?'Ожидает проверки':'Не подтверждена')}
         ${o.receiptAttached?button('view-receipt','Открыть чек','image',o.id):''}
@@ -658,7 +646,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
           ...(editing.id ? { id: editing.id } : {}), category: v.category, subcategory: v.subcategory || '',
           name: v.name, brand: v.brand, description: v.description, price: v.price,
           sizeChart: (v.sizeChart||'').trim().split(/\n/).map(row=>row.trim()).filter(Boolean).map(row=>row.split('|').map(cell=>cell.trim())),
-          samplePrice: v.samplePrice || null, unitCost:v.unitCost||null, sampleUnitCost:v.sampleUnitCost||null, sizes: fields(v.sizes), colors: fields(v.colors),
+          samplePrice: v.samplePrice || null, sizes: fields(v.sizes), colors: fields(v.colors),
           variantStock: fd.has('variantMode')?[...form.querySelectorAll('[data-variant]')].map(input=>{const [size,color]=JSON.parse(input.dataset.variant);return{size,color,stock:input.value};}):null,
           stock: v.stock || null, active: fd.has('active'), preorder: fd.has('preorder'),
         };
@@ -699,12 +687,6 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         }, 'Настройки сохранены'));
         break;
       }
-      case 'finance-expense':
-        await run(() => mutate('finance/expenses', {...(id?{id}:{}), day:v.day, category:v.category, amount:v.amount, label:v.label}, 'Расход сохранён'));
-        break;
-      case 'finance-cost':
-        await run(() => mutate('finance/orders/'+encoded(id), {actualCost:v.actualCost||null}, 'Себестоимость сохранена'));
-        break;
       case 'status':
         if(fd.has('rejectPayment')&&fd.has('paid'))return toast('Выберите только одно действие с оплатой');
         if (v.status === 'cancelled' && !await confirmAction('Отменить заказ и вернуть товары на склад? Изменить статус после отмены нельзя.', 'Отменить заказ')) return;
@@ -743,21 +725,9 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   async function act(control) {
     const { adm: action, value } = control.dataset;
-    if (['exit', 'tab', 'reload', 'cancel', 'client-orders', 'client-china', 'china-order', 'finance-order', 'finance-unpaid'].includes(action) &&
+    if (['exit', 'tab', 'reload', 'cancel', 'client-orders', 'client-china', 'china-order'].includes(action) &&
       dirty && !await confirmAction('Выйти без сохранения изменений?', 'Выйти')) return;
     switch (action) {
-      case 'finance-order': return go('orders',value);
-      case 'finance-unpaid':
-        go('orders');filter='unpaid';render();return;
-      case 'finance-remove':
-        if(await confirmAction('Удалить запись о расходе из расчёта?','Удалить'))return run(()=>mutate('finance/expenses/'+encoded(value),{confirmed:true},'Расход удалён','DELETE'));
-        return;
-      case 'finance-export': return run(async()=>{
-        const report=await api('/api/admin/finance/export');
-        const url=URL.createObjectURL(new Blob([report.csv],{type:'text/csv;charset=utf-8'}));
-        const a=document.createElement('a');a.href=url;a.download=report.filename||'shop-finance.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
-        toast('Отчёт подготовлен для Excel');
-      });
       case 'exit': return back();
       case 'download-backup': return run(async()=>{
         const response=await fetch('/api/admin/backup',{signal:AbortSignal.timeout(120000),headers:{'x-telegram-init-data':window.Telegram?.WebApp?.initData||''}});

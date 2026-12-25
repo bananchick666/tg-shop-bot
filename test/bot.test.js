@@ -414,8 +414,8 @@ test('the customer can explicitly escalate a topic after an unhelpful FAQ reply'
   assert.match(admin[0].text, /доставка задержалась/);
 });
 
-test('first initialization sets concise Russian profile descriptions once without changing the shop name', async () => {
-  const state = { drafts: {} };
+test('profile update replaces old descriptions once without changing the shop name', async () => {
+  const state = { drafts: {}, botProfile: { description: 2, short_description: 2 } };
   const f = fixture({ read: async () => state, transact: async fn => fn(state) });
   await f.bot.setup('one');
   await f.bot.setup('two');
@@ -426,6 +426,8 @@ test('first initialization sets concise Russian profile descriptions once withou
   const short = f.calls.find(c => c.method === 'setMyShortDescription');
   assert.ok(long.description.length <= 512 && long.description.includes('Китая'));
   assert.ok(short.short_description.length <= 120 && short.short_description.includes('Гомел'));
+  assert.ok(long.description.includes('🛍') && long.description.includes('🎁') && long.description.includes('примерную стоимость'));
+  assert.deepEqual(state.botProfile, { description: 3, short_description: 3 });
 });
 
 function chinaListFixture(overrides = {}) {

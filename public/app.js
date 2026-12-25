@@ -257,7 +257,7 @@ function gift(){
  if(promo?.kind!=='gift')return 0;
  return Math.max(0,...cart.map(v=>cents(v.sample?find(v.id).samplePrice:find(v.id).price)).filter(v=>v<=cents(promo.amount)));
 }
-const discountCents=()=>{const sum=subtotal(),nominal=sum-Math.round(sum*(100-(promo?.discount||0))/100);return promo?.maxDiscount!=null?Math.min(nominal,cents(promo.maxDiscount)):nominal};
+const discountCents=()=>{const sum=subtotal();return sum-Math.round(sum*(100-(promo?.discount||0))/100)};
 const due=()=>subtotal()-discountCents()-gift();
 const bonusCap=()=>Math.min(due(),cents(s.rewards.balance));
 const spent=()=>Math.min(bonusCap(),cents(bonus))/100;
@@ -266,7 +266,6 @@ function summary(){return `<div class="summary"><span>Товары <b>${byn(subt
 function extras(){
  return `${s.rewards.coupons.length?row('wallet','gift','Мои промокоды и подарки','Доступно · '+s.rewards.coupons.length):''}
  ${bonusCap()?`<form class="bonus form" id="bonus"><label>Списать бонусы · до ${byn(bonusCap()/100)}<input name="amount" type="number" step="0.01" min="0" max="${bonusCap()/100}" inputmode="decimal" value="${spent()}"></label><div class="pair">${btn('max-bonus','Списать все','secondary')}<button class="primary">Применить</button></div></form>`:''}
- ${promo?.maxDiscount!=null?`<p>Максимальная скидка по купону ${byn(promo.maxDiscount)}.</p>`:''}
  ${promo?.kind==='gift'&&!gift()?`<p>Для подарка нужен товар до ${byn(promo.amount)}. Добавьте его или уберите купон.</p>`:''}`;
 }
 function payGlyph(key,size=21){

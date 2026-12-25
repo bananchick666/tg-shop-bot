@@ -172,6 +172,11 @@ function signed(id){
  }
  const admin=await newPage(100);
  await load(admin,'/?admin=1','.adm-panel .adm-card');
+ assert.equal(await admin.locator('[data-adm=tab][data-value=finance]').count(),0);
+ await admin.locator('[data-adm=edit]').first().click();
+ await wait(admin,'form[data-form=product]');
+ assert.equal(await admin.locator('[name=unitCost],[name=sampleUnitCost]').count(),0);
+ await admin.locator('[data-adm=cancel]').click();
  for(const width of [320,390,768,1440]){await admin.setViewportSize({width,height:820});await fits(admin,'admin');}
  await admin.locator('[data-adm=tab][data-value=notifications]').click();
  await wait(admin,'.adm-body .adm-editor');
@@ -191,10 +196,10 @@ function signed(id){
  await customer.locator('#notifications button.primary').click();
  await customer.waitForFunction(()=>!document.querySelector('#sheet').open);
  assert.deepEqual((await db.read()).clients.find(c=>c.id==='101').notifications,{favorites:false,cart:false});
- await load(admin,'/?rewardsAdmin=1','.rw-risk');
- assert.match(await admin.locator('.rw-risk').innerText(),/Бонусы на счетах/);
+ await load(admin,'/?rewardsAdmin=1','[name=couponDays]');
+ assert.equal(await admin.locator('.rw-risk').count(),0);
  assert.equal(await admin.locator('[name=couponDays]').inputValue(),'30');
- assert.equal(await admin.locator('[name=maxDiscount]').inputValue(),'10');
+ assert.equal(await admin.locator('[name=maxDiscount]').count(),0);
  for(const width of [320,390,768,1440]){await admin.setViewportSize({width,height:820});await fits(admin,'rewards admin');}
  // Create and join a multiple-channel giveaway in the isolated test UI.
  await admin.setViewportSize({width:390,height:844});
@@ -225,7 +230,7 @@ function signed(id){
  await load(customer,'/?giveaways=1','.rw-draw');
  for(let i=0;i<20&&!(await db.read()).benefits.draws[0].closedAt;i++)await new Promise(r=>setTimeout(r,100));
  assert.ok((await db.read()).benefits.draws[0].closedAt);
- await load(admin,'/?rewardsAdmin=1','.rw-risk');
+ await load(admin,'/?rewardsAdmin=1','[name=couponDays]');
  await admin.locator('[data-rw="tab:manage"]').click();
  await wait(admin,'.rw-prize-winner');
  assert.match(await admin.locator('.rw-prize-winner').innerText(),/Ожидает выдачи/);

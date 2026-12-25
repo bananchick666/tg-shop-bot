@@ -87,7 +87,7 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
     return `<div class="rw-nav${admin?' rw-owner':''}">${tabs.map(k=>`<button type="button" data-rw="tab:${k}" aria-pressed="${tab===k}">${e(names[k])}</button>`).join('')}</div>`;
   }
   const alert=`<div role="alert" class="rw-error"></div>`;
-  function couponTerms(c){return [c.maxDiscount!=null?'Максимальная скидка '+byn(c.maxDiscount):'',c.expiresAt?'Действует до '+date(c.expiresAt)+' по Минску':''].filter(Boolean).map(t=>`<small>${e(t)}</small>`).join('')}
+  function couponTerms(c){return [c.expiresAt?'Действует до '+date(c.expiresAt)+' по Минску':''].filter(Boolean).map(t=>`<small>${e(t)}</small>`).join('')}
   function couponButton(c){return btn('coupon:'+c.code,'Применить в корзине','shopping-bag','rw-btn rw-apply')}
   function winnings(){
     if(!prize)return '';
@@ -109,7 +109,7 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
         `<p class="rw-when">${e(next)}</p>`}
       </div></div>${alert}
       <div class="rw-block"><h2>Призы и шансы</h2>${rule.prizes.map(p=>line(prizeLabel(p),fmt(p.weight)+'%')).join('')}
-      <p>Новые промокоды действуют на один заказ в течение ${data.rules.couponDays} дней. Максимальная скидка на заказ по процентному купону — ${byn(data.rules.maxDiscount)}. Полученные призы и история начислений сохраняются в разделе «Мои бонусы».</p></div>`;
+      <p>Новые промокоды действуют на один заказ в течение ${data.rules.couponDays} дней. Процентная скидка применяется целиком к сумме товаров. Полученные призы и история начислений сохраняются в разделе «Мои бонусы».</p></div>`;
   }
   function wallet(){
     if(guest)return guestNotice();
@@ -221,10 +221,9 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
   function settings(){
     const {rules}=data;
     return `<form data-kind="settings" class="rw-form">
-      <h1>Награды</h1>${data.exposure?`<section class="rw-block rw-risk"><h2>Расходы и обязательства</h2>${line('Бонусы на счетах клиентов',byn(data.exposure.balance))}${line('Максимум по активным купонам с лимитом',byn(data.exposure.knownCoupons))}${line('Старые купоны без лимита',data.exposure.uncapped)}${line('Просроченные неиспользованные купоны',data.exposure.expired)}${line('Призы по завершённым заказам',byn(data.exposure.applied))}${line('Бонусы, списанные по завершённым заказам',byn(data.exposure.bonusSpent))}${line('Незавершённые заказы: использованные награды',byn(data.exposure.pendingCoupon))}<small>Суммы — номинальные скидки и обязательства, не себестоимость. Неиспользованные купоны не считаются фактическим расходом. Старые купоны без лимита имеют неизвестный максимум.</small>${['weekly','super'].map(key=>line(names[key]+' · средний максимум за попытку',byn(data.exposure.potential[key].averageMaximum))).join('')}</section>`:''}<label>Бонус за покупки друзей, %<input type="number" step="0.01" min="0" max="100" name="refer" required value="${rules.referralPercent}"></label>
+      <h1>Награды</h1><label>Бонус за покупки друзей, %<input type="number" step="0.01" min="0" max="100" name="refer" required value="${rules.referralPercent}"></label>
       <label>Сумма за попытку суперколеса, BYN<input type="number" step="0.01" min="0.01" name="threshold" required value="${rules.threshold}"></label>
       <label>Срок новых купонов, дней<input type="number" step="1" min="1" max="365" name="couponDays" required value="${rules.couponDays}"></label>
-      <label>Максимальная скидка новым процентным купоном, BYN<input type="number" step="0.01" min="0.01" max="1000000" name="maxDiscount" required value="${rules.maxDiscount}"></label>
       <p>Ограничения относятся только к новым купонам. Уже выданные призы сохраняют свои первоначальные условия, шансы не меняются.</p>
       <p>Попытки накапливаются по оплаченной сумме завершённых покупок. Изменение порога влияет на остаток, уже начисленные попытки сохраняются.</p>
       ${['weekly','super'].map(key=>`<section class="rw-editor" data-wheel="${key}"><h2>${names[key]}</h2>
@@ -274,7 +273,7 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
     await refresh?.();
   }
   function parseSettings(form,fd){
-    const rules={referralPercent:value(fd.get('refer')),threshold:value(fd.get('threshold')),couponDays:value(fd.get('couponDays')),maxDiscount:value(fd.get('maxDiscount'))};
+    const rules={referralPercent:value(fd.get('refer')),threshold:value(fd.get('threshold')),couponDays:value(fd.get('couponDays'))};
     for(const editor of form.querySelectorAll('.rw-editor')){
       const prizes=[...editor.querySelectorAll('.rw-prize')].map(row=>({kind:row.querySelector('select').value,
         amount:value(row.querySelector('[name=amount]').value),weight:value(row.querySelector('[name=weight]').value)}));
