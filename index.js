@@ -44,17 +44,30 @@ async function initialize(bot){
     console.log('Telegram profile ready');
   }catch{console.warn('Telegram could not apply the profile photo')}
 }
+async function verifyOcrRelease(){
+  const revision=env.RENDER_GIT_COMMIT||require('./package.json').version;
+  const shouldCheck=await db.transact(s=>{
+    if(s.ocrSelfTest?.revision===revision)return false;
+    s.ocrSelfTest={revision,startedAt:new Date().toISOString()};
+    return true;
+  });
+  if(!shouldCheck)return;
+  const result=await require('./lib/china').selfTest().catch(()=>({ok:false,engine:'unavailable',duration:0}));
+  console.info('China OCR release self-test',result.ok?'PASS':'FAIL',result.engine,'ms='+result.duration);
+  await db.transact(s=>{if(s.ocrSelfTest?.revision===revision)Object.assign(s.ocrSelfTest,result,{finishedAt:new Date().toISOString()})});
+}
 async function main(){
   if(production && (!token||!health.ownerConfigured||!url.startsWith('https://')))throw Error('Missing production settings');
   await db.read();
   if(db.remote){
     await require('./lib/import').importCatalog(db);
-    await db.transact(s=>require('./lib/rewards').applyRecommendedOdds(s));
+    await db.transact(s=>{require('./lib/rewards').applyRecommendedOdds(s);require('./lib/china').migratePriceOnly(s)});
   }
   const app=makeApp({db,token,adminId,url,secret,health});
   app.listen(Number(env.PORT)||3000,'0.0.0.0',()=>{
     console.log('Shop 2 ready. Storage:',db.remote?'Supabase':'local memory');
     if(token&&url.startsWith('https://'))initialize(app.locals.bot);
+    if(env.RENDER&&db.remote)setTimeout(()=>verifyOcrRelease().catch(()=>console.warn('China OCR release self-test failed')),12000).unref();
   });
 }
 main().catch(e=>{console.error('Shop initialization failed',/^Storage HTTP \d+$/.test(e.message)?e.message:e.name);process.exitCode=1});

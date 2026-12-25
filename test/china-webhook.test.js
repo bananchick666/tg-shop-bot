@@ -51,9 +51,9 @@ test('China Telegram compressed variant screenshot reaches the real webhook and 
  const snapshot=await db.read();
  assert.equal(snapshot.china.length,1);assert.equal(downloads.length,1);
  const r=snapshot.china[0];
- assert.equal(r.items[0].cny,20.2);assert.equal(r.items[0].kg,.15);
- assert.equal(r.items[0].priceSource,'photo');assert.equal(r.goods,10.1);assert.equal(r.shipping,3);assert.equal(r.total,13.1);
+ assert.equal(r.items[0].cny,20.2);assert.equal(r.items[0].kg,undefined);assert.equal(r.priceOnly,true);
+ assert.equal(r.items[0].priceSource,'photo');assert.equal(r.goods,10.1);assert.equal(r.shipping,undefined);assert.equal(r.total,10.1);
  const saved=await db.get(r.items[0].photo.split('/').pop());assert.equal((await sharp(saved.bytes).metadata()).format,'webp');
- assert.match(sent.find(message=>String(message.chat_id)==='101').text,/13,10 BYN/);
+ assert.match(sent.find(message=>String(message.chat_id)==='101').text,/10,10 BYN/);
  assert.match(sent.find(message=>String(message.chat_id)==='100').text,/20.2 CNY/);
 });

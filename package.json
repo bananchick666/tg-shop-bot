@@ -1,6 +1,6 @@
 {
   "name": "tg-shop-bot",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "description": "Telegram Mini App Shop",
   "main": "index.js",
   "private": true,
@@ -9,13 +9,10 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "postinstall": "node scripts/install-native-ocr.js"
   },
   "dependencies": {
-    "@tensorflow-models/mobilenet": "^2.1.1",
-    "@tensorflow/tfjs-backend-cpu": "^4.22.0",
-    "@tensorflow/tfjs-converter": "^4.22.0",
-    "@tensorflow/tfjs-core": "^4.22.0",
     "@tesseract.js-data/chi_sim": "^1.0.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "compression": "^1.8.1",

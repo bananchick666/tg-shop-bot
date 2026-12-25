@@ -295,14 +295,13 @@ test('FAQ handles common questions and support accepts an owner answer via an in
   assert.match(toBuyer.text, /пришлите размер/);
 });
 
-test('China requests must combine a photo with a single link, and group input is refused', async () => {
+test('China accepts one photo or link; invalid captions and group input are refused', async () => {
   const submitted = [];
   const f = fixture({ submitChina: async (...args) => { submitted.push(args); return { id: 'CN-1' }; } });
   await f.say('/china', buyer);
   assert.match(f.last().text, /фото/i);
   const photo = [{ file_id: 'p', width: 10, height: 20 }];
   const link = 'https://item.taobao.com/item.htm?id=1234';
-  await f.say(link, buyer);
   await f.say(undefined, buyer, { photo, caption: 'Брюки' });
   await f.say(undefined, buyer, { photo, caption: link + ' https://example.com' });
   await f.say(undefined, buyer, { photo, caption: link, chat: { id: buyer, type: 'group' } });
@@ -365,7 +364,7 @@ test('a native owner reply can only target a saved notification and unknown text
   assert.equal(out.filter(m => String(m.chat_id) === String(buyer)).at(-1).text.includes('Какой цвет'), true);
 });
 
-test('China notifications include rates, approximate weight and private media links only for the owner', async () => {
+test('China notifications preserve historical delivery charges and private media links only for the owner', async () => {
   const request = {
     id: 'Q1234', userId: String(buyer), username: 'test_user', customerNo: 555, rate: 0.5, kg: 1.5, cny: 100,
     goods: 50, shipping: 30, total: 80, items: [{ url: 'https://example.com/item', photo: 'https://example.com/temporary',
@@ -382,7 +381,8 @@ test('China notifications include rates, approximate weight and private media li
     assert.match(msg.text, /25\.00 USD/);
     assert.match(msg.text, /2160\.00 RUB/);
     assert.match(msg.text, /80,00 BYN/);
-    assert.match(msg.text, /1.5 кг/);
+    assert.match(msg.text, /Доставка по прежнему расчёту · 30,00 BYN/);
+    assert.doesNotMatch(msg.text,/кг|вес/i);
   }
   await f.say('/orders', buyer);
   const open = f.button(/Q1234/);
@@ -415,7 +415,7 @@ test('the customer can explicitly escalate a topic after an unhelpful FAQ reply'
 });
 
 test('profile update replaces old descriptions once without changing the shop name', async () => {
-  const state = { drafts: {}, botProfile: { description: 2, short_description: 2 } };
+  const state = { drafts: {}, botProfile: { description: 3, short_description: 3 } };
   const f = fixture({ read: async () => state, transact: async fn => fn(state) });
   await f.bot.setup('one');
   await f.bot.setup('two');
@@ -426,8 +426,8 @@ test('profile update replaces old descriptions once without changing the shop na
   const short = f.calls.find(c => c.method === 'setMyShortDescription');
   assert.ok(long.description.length <= 512 && long.description.includes('Китая'));
   assert.ok(short.short_description.length <= 120 && short.short_description.includes('Гомел'));
-  assert.ok(long.description.includes('🛍') && long.description.includes('🎁') && long.description.includes('примерную стоимость'));
-  assert.deepEqual(state.botProfile, { description: 3, short_description: 3 });
+  assert.ok(long.description.includes('🛍') && long.description.includes('🎁') && long.description.includes('стоимость товара в BYN') && !long.description.includes('с доставкой'));
+  assert.deepEqual(state.botProfile, { description: 4, short_description: 4 });
 });
 
 function chinaListFixture(overrides = {}) {
@@ -752,16 +752,35 @@ test('a zero balance after paying with bonuses never requests a second payment',
   assert.match(user.text, /доплата не требуется/i);
 });
 
-test('China bot accepts one URL plus explicit variant fields, rejects invalid quantities and duplicate fields',async()=>{
+test('China bot accepts link or photo or both; no variant fields are requested',async()=>{
  const f=chinaListFixture();
  await f.start();
+ assert.doesNotMatch(f.last().text,/Количество:|Размер:|Цвет:|Комментарий:|вес/i);
  const photo=[{file_id:'p',width:10,height:20}];
- const caption='https://item.taobao.com/item.htm?id=1234\nКоличество: 2\nРазмер: XL\nЦвет: чёрный\nКомментарий: P99';
- await f.say(undefined,buyer,{photo,caption:caption.replace('2\n','0\n')});
+ const caption='https://item.taobao.com/item.htm?id=1234';
+ await f.say(undefined,buyer,{photo,caption:caption+'\nКоличество: 2'});
  await f.say(undefined,buyer,{photo,caption:caption+'\nРазмер: M'});
  assert.equal(f.events.append.length,0);
  await f.say(undefined,buyer,{photo,caption});
  assert.equal(f.events.append.length,1);
  const item=f.events.append[0][3][0];
- assert.equal(item.qty,2);assert.equal(item.size,'XL');assert.equal(item.color,'чёрный');assert.equal(item.comment,'P99');
+ assert.deepEqual(Object.keys(item).sort(),['photo','url']);
+ await f.say(caption,buyer);
+ await f.say(undefined,buyer,{photo});
+ assert.equal(f.events.append.length,3);
+ assert.deepEqual(Object.keys(f.events.append[1][3][0]),['url']);
+ assert.deepEqual(Object.keys(f.events.append[2][3][0]),['photo']);
+});
+test('price-only quote omits shipping and weight; unresolved price has dedicated entry button',async()=>{
+ const f=fixture({read:async()=>({rates:{USD:3,RUB:28},payments:{}})});
+ const req={id:'CN-PRICE',userId:String(buyer),status:'pending',pricingMode:'price-only',priceOnly:true,cny:null,goods:null,total:null,
+   rate:.5,items:[{url:'https://example.com/item',cny:null,priceSource:'unknown'}]};
+ await f.bot.notifyChina(req);
+ const forUser=()=>f.messages().filter(m=>String(m.chat_id)===String(buyer)).at(-1);
+ assert.match(forUser().text,/точную цифру в юанях/);
+ assert.doesNotMatch(forUser().text,/(?:^|\s)вес(?:\s|$)|кг|комиссия|доставка/i);
+ assert.ok(forUser().reply_markup.inline_keyboard.flat().some(b=>b.text.includes('Ввести точную цену')&&b.web_app?.url===url+'/?orders=1&chinaId=CN-PRICE'));
+ await f.bot.notifyQuote({...req,status:'confirmed',cny:52,goods:26,total:26,items:[{...req.items[0],cny:52,priceSource:'customer'}]});
+ assert.match(forUser().text,/26,00 BYN/);
+ assert.doesNotMatch(forUser().text,/(?:^|\s)вес(?:\s|$)|кг|комиссия|доставка/i);
 });

@@ -253,18 +253,6 @@ test('sample prices prioritize explicit checkout price, but ambiguous choices st
  assert.equal(priceCandidates('Sold 3000').cny,null);
 });
 
-test('vision fallback is conservative and only used for unknown item type',async()=>{
- const {chooseKind}=require('../lib/vision');
- assert.equal(chooseKind([{className:'running shoe',probability:.94}]),'shoes');
- assert.equal(chooseKind([{className:'perfume, essence',probability:.98}]),'perfume');
- assert.equal(chooseKind([{className:'sweatshirt',probability:.25},{className:'sleeping bag',probability:.3}]),null);
- const img=await sharp({create:{width:720,height:540,channels:3,background:'white'}}).png().toBuffer();
- let called=0;
- const r=await estimate([{...item,url:'https://example.org/item-A'}],async()=>img,.5,{classify:async()=>{called++;return 'shoes'}});
- assert.equal(called,1);assert.equal(r.items[0].kg,1.1);assert.equal(r.items[0].weightSource,'vision');
- const other=await estimate([{...item,url:'https://example.org/item-A',kind:'underwear'}],async()=>img,.5,{classify:async()=>{called++;return 'shoes'}});
- assert.equal(called,1);assert.equal(other.items[0].kg,.15);
-});
 
 test('China quote calculates quantity, shipping and commission in cents with frozen terms',()=>{
   const config={shippingPerKg:25.5,commissionPercent:10,quoteValidityDays:2};
@@ -309,4 +297,32 @@ test('compact low-CPU OCR accepts corroborated explicit price only, never lone d
  assert.equal(result('¥20.2\nRed ¥20.2\nBlack ¥30.2'),null);
  assert.equal(result('¥20.2\nRed ¥20.2', '¥20.2',30),null);
  assert.equal(result('¥20-30\nRed ¥20.2'),null);
+});
+
+test('price-only accepts link or photo, keeps unknown price manual, never stores weight/tariffs',async()=>{
+ const {priceEstimate,priceCorrect}=require('../lib/china');
+ const r=await priceEstimate([{url:'https://item.taobao.com/item.htm?id=12345678',qty:2}],()=>{throw Error('photo not required')},.5,{
+  fetchImpl:async()=>new Response('<meta itemprop="priceCurrency" content="CNY"><meta itemprop="price" content="20.21">',{headers:{'content-type':'text/html'}})
+ });
+ assert.equal(r.priceOnly,true);assert.equal(r.pricingMode,'price-only');assert.equal(r.total,20.21);assert.equal(r.goods,r.total);
+ for(const key of ['kg','shipping','commission','shippingPerKg','commissionPercent'])assert.equal(r[key],undefined);
+ const unknown=await priceEstimate([{url:'https://example.org/item'}],()=>{throw Error('no photo')},.5);
+ assert.equal(unknown.total,null);assert.equal(unknown.items[0].cny,null);assert.equal(unknown.items[0].priceSource,'unknown');
+ const corrected=priceCorrect(unknown,[{index:0,cny:'20,20',kg:123}]);
+ assert.equal(corrected.total,10.1);assert.equal(corrected.items[0].priceSource,'customer');assert.equal(corrected.items[0].kg,undefined);
+ await assert.rejects(priceEstimate([{}],()=>null,.5),{status:400});
+});
+test('migration strips fees only from open quotes and drafts, preserves historical agreements exactly',()=>{
+ const {migratePriceOnly}=require('../lib/china');
+ const rows=[{...item,cny:20.2,kg:.15,priceSource:'customer',kind:'underwear'}];
+ const old={status:'confirmed',...quote(rows,.5,{shippingPerKg:20,commissionPercent:10,quoteValidityDays:3})};
+ const ordered={...old,orderId:'ORDER',paid:true};
+ const before=structuredClone([old,ordered]);
+ const open={...structuredClone(old),status:'estimated'};
+ open.items[0].priceSource='customer';
+ const s={china:[old,ordered,open],chinaBatches:{d:{items:structuredClone(rows),rate:.5,shippingPerKg:20}},chinaPricing:{shippingPerKg:20,commissionPercent:10}};
+ migratePriceOnly(s);
+ assert.deepEqual(s.china.slice(0,2),before);
+ assert.equal(open.priceOnly,true);assert.equal(open.total,10.1);assert.equal(open.items[0].priceSource,'customer');assert.equal(open.items[0].kg,undefined);
+ assert.equal(s.chinaBatches.d.items[0].kg,undefined);assert.deepEqual(s.chinaPricing,{quoteValidityDays:3});
 });

@@ -10,6 +10,7 @@ const statuses = {
 };
 const stages = { pending: 'Уточнить цену', estimated: 'Оценка готова', confirmed: 'Подтверждено', cancelled: 'Отменена' };
 const chinaStages={pending:'Ожидает выкупа',purchased:'Выкуплен',warehouse:'На складе',transit:'В пути',arrived:'Прибыл'};
+const legacyChina=r=>r.priceOnly!==true&&r.pricingMode!=='price-only'&&(r.shipping!=null||r.commission!=null||r.kg!=null);
 const methods = { cash: 'Наличные', card: 'Карта / ЕРИП', crypto: 'Криптовалюта' };
 const byn = new Intl.NumberFormat('ru-BY', { style: 'currency', currency: 'BYN', currencyDisplay: 'code' });
 const minsk = new Intl.DateTimeFormat('ru-BY', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Minsk' });
@@ -431,7 +432,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         ${o.discount ? line(o.code || 'Скидка', Number.isFinite(o.discountAmount)?'−'+money(o.discountAmount)+' (до '+o.discount+'%)':'−' + o.discount + '%') : ''}
         ${o.giftDiscount > 0 ? line('Подарок', '−' + money(o.giftDiscount)) : ''}
         ${o.bonusSpent > 0 ? line('Списано бонусами', '−' + money(o.bonusSpent)) : ''}
-        ${o.source==='china'?line('Заявка из Китая',o.chinaId)+line('Товары',money(o.goods))+line('Доставка из Китая',money(o.shipping))+(o.commission?line('Комиссия магазина',money(o.commission)):''):''}
+        ${o.source==='china'?line('Заявка из Китая',o.chinaId)+line('Стоимость товара',money(o.goods))+(legacyChina(o)&&o.shipping>0?line('Доставка по прежнему расчёту',money(o.shipping)):'')+(legacyChina(o)&&o.commission>0?line('Комиссия по прежнему расчёту',money(o.commission)):''):''}
         ${line('Сумма заказа', money(o.total))}
         ${line('Оплата', payment(o))}
         ${line('Статус оплаты',o.total===0?'Доплата не требуется':o.paid?'Оплата получена':o.paymentClaimAt?'Ожидает проверки':'Не подтверждена')}
@@ -471,7 +472,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function chinaRow(c) {
     const name = c.username ? '@' + c.username : 'Клиент #' + (c.customerNo || c.userId);
-    const locked=!!c.orderId||c.paid||c.status==='cancelled';
+    const locked=!!c.orderId||c.paid||c.status==='cancelled',legacy=legacyChina(c);
     const expired=c.status==='confirmed'&&!locked&&Date.parse(c.expiresAt)<=Date.now();
     const sources = { customer: 'Цена от покупателя', photo: 'Цена с фото', link: 'Цена по ссылке', unknown: 'Нужна цена' };
     return `<details class="adm-card">
@@ -485,21 +486,19 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
           return `<div class="adm-item">
             <div class="adm-product">
               ${image ? `<button type="button" class="adm-enlarge" data-adm="photo" aria-label="Увеличить фото товара ${i + 1}"><img src="${e(image)}" loading="lazy" referrerpolicy="no-referrer" alt="Фото товара ${i + 1}"></button>` : ''}
-              <div><h4>Товар ${i + 1} · ${it.qty??1} шт.</h4>
+              <div><h4>Товар ${i + 1}${it.qty>1?' · '+it.qty+' шт.':''}</h4>
                 <small>${e([it.size&&'Размер '+it.size,it.color,it.comment].filter(Boolean).join(' · '))}</small>
                 ${c.status !== 'confirmed' && sources[it.priceSource] ? `<small>${e(sources[it.priceSource])}</small>` : ''}
-                ${c.status !== 'confirmed' && it.weightSource === 'default' ? '<small>Вес по умолчанию. Проверьте вручную.</small>' : ''}
-                ${link ? `<a href="${e(link)}" class="adm-source" ${target}>${e(new URL(link).hostname)} ${icon('external-link', 15)}</a>` : 'Проверьте ссылку'}</div>
+                ${link ? `<a href="${e(link)}" class="adm-source" ${target}>${e(new URL(link).hostname)} ${icon('external-link', 15)}</a>` : 'Товар по фото'}</div>
             </div>
             <div class="adm-pair">
-              ${input('Цена за 1 шт., CNY', 'cny', it.cny, locked ? 'readonly' : 'inputmode="decimal" required maxlength="13"')}
-              ${input('Вес за 1 шт., кг', 'kg', it.kg, locked ? 'readonly' : 'inputmode="decimal" required maxlength="12"')}
+              ${input(it.qty>1?'Цена за 1 шт., CNY':'Цена товара, CNY', 'cny', it.cny, locked ? 'readonly' : 'inputmode="decimal" required maxlength="13"')}
             </div>
           </div>`;
         }).join('')}
-        <p>${c.orderId ? '' : 'Проверьте цены и вес. Расчёт предварительный. '}Курс за 1 CNY — ${e(c.rate)} BYN, доставка — ${e(c.shippingPerKg??20)} BYN/кг, комиссия магазина — ${e(c.commissionPercent??0)}% от товара.</p>
+        <p>${c.orderId ? '' : 'Проверьте цену товара. '}Курс за 1 CNY — ${e(c.rate)} BYN.</p>
         ${c.expiresAt&&!c.orderId?`<p>${expired?'Срок истёк. Отправьте обновлённый расчёт.':'Расчёт действителен до '+e(when(c.expiresAt))}</p>`:''}
-        <div class="adm-estimate" aria-live="polite">${c.total == null ? 'Заполните все позиции' : line('Итого с доставкой', money(c.total))}</div>
+        <div class="adm-estimate" aria-live="polite">${c.total == null ? 'Заполните цены всех позиций' : line('Стоимость товара', money(c.goods))+(legacy&&c.shipping>0?line('Доставка по прежнему расчёту',money(c.shipping)):'')+(legacy&&c.commission>0?line('Комиссия по прежнему расчёту',money(c.commission)):'')+line('Итого',money(c.total))}</div>
         ${locked ? '' : submit('Отправить расчёт', 'send')}
         ${button('remove', 'Удалить заявку', 'trash-2', c.id)}
       </form>
@@ -508,26 +507,21 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function chinaItems(form) {
     const fd = new FormData(form);
-    const weights = fd.getAll('kg');
-    return fd.getAll('cny').map((price, i) => ({ cny: number(price), kg: number(weights[i]) }));
+    return fd.getAll('cny').map(price => ({ cny: number(price) }));
   }
 
   function estimate(form) {
     const items = chinaItems(form);
     const box = form.querySelector('.adm-estimate');
-    if (!items.every(it => it.cny > 0 && it.kg > 0 && Number.isFinite(it.cny + it.kg))) {
-      box.textContent = 'Для расчёта нужны цена и вес каждого товара';
+    if (!items.every(it => it.cny > 0 && Number.isFinite(it.cny))) {
+      box.textContent = 'Для расчёта нужна цена каждого товара';
       return;
     }
     const request=pick(data.china, form.dataset.id);
-    const fen = items.reduce((sum, item, i) => sum + Math.round(item.cny * 100)*(request.items[i].qty??1), 0);
-    const grams = items.reduce((sum, item, i) => sum + Math.round(item.kg * 1000)*(request.items[i].qty??1), 0);
-    const rate = request.rate;
-    const goods = Number((BigInt(fen) * BigInt(Math.round(rate * 1e6)) + 500000n) / 1000000n);
-    const shipping = Number((BigInt(grams)*BigInt(Math.round((request.shippingPerKg??20)*100))+500n)/1000n);
-    const commission=Number((BigInt(goods)*BigInt(Math.round((request.commissionPercent??0)*100))+5000n)/10000n);
-    box.innerHTML = line('Товары · ' + (fen / 100).toFixed(2) + ' CNY', money(goods / 100)) +
-      line('Доставка · ' + (grams / 1000) + ' кг', money(shipping / 100)) + line('Комиссия магазина',money(commission/100)) + line('Итого ≈', money((goods + shipping + commission) / 100));
+    const fen=items.reduce((sum,item,i)=>sum+Math.round(item.cny*100)*(request.items[i].qty??1),0);
+    const goods=Number((BigInt(fen)*BigInt(Math.round(request.rate*1e6))+500000n)/1000000n);
+    box.innerHTML=line('Стоимость товара · '+(fen/100).toFixed(2)+' CNY',money(goods/100))+
+      (legacyChina(request)?line('Прежняя согласованная сумма',money(request.total))+'<p>Исторические начисления сохраняются сервером при подтверждении.</p>':line('Итого',money(goods/100)));
   }
 
   function reviewRow(r) {
@@ -569,7 +563,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
 
   function storeForm() {
     const attrs = 'inputmode="decimal" required maxlength="14"';
-    const terms=data.chinaPricing||{shippingPerKg:20,commissionPercent:0,quoteValidityDays:3};
+    const terms=data.chinaPricing||{quoteValidityDays:3};
     return `<form class="adm-editor" data-form="settings">
       <h2>Настройки магазина</h2>
       <div class="adm-card">
@@ -586,9 +580,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
       <div class="adm-card"><h3>Резерв товаров</h3>${input('Срок резерва для перевода, минут','reservationMinutes',data.reservationMinutes??60,'type="number" min="5" max="10080" required')}<p>По истечении срока неоплаченный резерв возвращается в продажу. Заявленная оплата, наличные и оплаченные заказы исключены.</p></div>
       <div class="adm-card">
         <h3>Заказы из Китая</h3>
-        <p>Параметры фиксируются при создании новой заявки. Текущие заявки сохраняют свой курс и тариф.</p>
-        ${input('Доставка, BYN за кг','shippingPerKg',terms.shippingPerKg,attrs)}
-        ${input('Комиссия от стоимости товара, %','commissionPercent',terms.commissionPercent,attrs)}
+        <p>Курс CNY и срок расчёта фиксируются при создании заявки.</p>
         ${input('Срок расчёта, 1–30 дней','quoteValidityDays',terms.quoteValidityDays,'type="number" min="1" max="30" step="1" required')}
       </div>
       <h2>Способы оплаты</h2>
@@ -682,7 +674,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         await run(() => mutate('settings', {
           reservationMinutes:number(v.reservationMinutes),brand: v.brand, contact: v.contact.trim().replace(/^@/, ''),
           rates: { USD: number(v.USD), RUB: number(v.RUB), CNY: number(v.CNY) },
-          chinaPricing:{shippingPerKg:number(v.shippingPerKg),commissionPercent:number(v.commissionPercent),quoteValidityDays:number(v.quoteValidityDays)},
+          chinaPricing:{quoteValidityDays:number(v.quoteValidityDays)},
           payments: { card: v.card?.trim() || '', crypto: v.crypto?.trim() || '' },
           paymentOptions,
         }, 'Настройки сохранены'));
@@ -696,7 +688,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
       case 'china': {
         if (pick(data.china, id)?.orderId) return;
         const items = chinaItems(form);
-        if (!items.every(it => it.cny > 0 && it.kg > 0 && Number.isFinite(it.cny + it.kg))) return toast('Проверьте цены и вес всех товаров');
+        if (!items.every(it => it.cny > 0 && Number.isFinite(it.cny))) return toast('Проверьте цены всех товаров');
         if (!await confirmAction('Подтвердить расчёт и отправить его покупателю?', 'Отправить')) return;
         await run(() => mutate('china/' + encoded(id), { items }, 'Расчёт подтверждён'));
         break;

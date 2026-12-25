@@ -386,7 +386,7 @@ function profile(){
 function orders(){
  const list=s.orders.map(o=>`<article class="box" id="${esc(o.id)}"><small>${date(o.createdAt)} · ${status[o.status]}</small><h2>${o.source==='china'?'Заказ из Китая':o.preorder?'Предзаказ':'Заказ'} ${o.id}</h2>
  ${o.items.map(i=>`<p>${esc([i.name,i.size,i.color,i.sample?'Отливант':'',i.comment].filter(Boolean).join(' · '))} × ${i.qty}${i.lineTotal!=null?' · '+byn(i.lineTotal):''}</p>`).join('')}
- ${o.source==='china'?'<small>Товары · '+byn(o.goods)+' · Доставка из Китая · '+byn(o.shipping)+(o.commission?' · Комиссия магазина · '+byn(o.commission):'')+'</small>':''}
+ ${o.source==='china'?'<small>Стоимость товара · '+byn(o.goods)+(legacyChina(o)&&o.shipping>0?' · Доставка по прежнему расчёту · '+byn(o.shipping):'')+(legacyChina(o)&&o.commission>0?' · Комиссия по прежнему расчёту · '+byn(o.commission):'')+'</small>':''}
  <b>${byn(o.total)}</b><p>${payName(o)} · ${paymentState(o)} · ${o.delivery==='pickup'?'Гомель':'Европочта'}</p>
  ${orderProgress(o)}
  ${o.tracking?'<p>Трек Европочты: <strong>'+esc(o.tracking)+'</strong></p>':''}
@@ -423,45 +423,36 @@ const terms=()=>`<p>Магазин ${esc(s.brand)} получает от Telegra
 <p>Мы используем функциональные cookie на 180 дней для выбранной валюты, оформления и анимаций. Локальное хранилище запоминает оформление, валюту, анимации, корзину, избранное и скидку. Рекламных и аналитических cookie нет.</p>${contact()}`;
 function privacy(){return `<div class="narrow"><h1>Конфиденциальность и cookie</h1>${terms()}${btn('clear','Сбросить настройки и локальные данные','secondary')}</div>`}
 
-function kindOptions(active=''){return options({'':'Определить автоматически',...s.kinds},active)}
 function chinaItem(){
- return `<fieldset class="china-item box form"><div class="section"><h2>Товар 1</h2>${ib('drop-china','Убрать товар','x')}</div>${field('url','Ссылка на товар','type="url" required maxlength="2048" placeholder="https://item.taobao.com/…"')}
- <label>Фото товара с ценой<input type="file" name="photo" accept="image/*" required><span class="uploadlabel">${icon('image-plus',20)} Выбрать фото</span></label>
- <label>Тип товара для оценки веса<select name="kind">${kindOptions()}</select></label>
- <div class="pair">${field('qty','Количество, шт.','type="number" min="1" max="99" step="1" required value="1"')}${field('size','Размер (если есть)','maxlength="60" placeholder="Например, XL"')}</div>
- ${field('color','Цвет (если есть)','maxlength="60" placeholder="Например, чёрный"')}
- ${field('comment','Комментарий к позиции','maxlength="250" placeholder="Например, артикул или вариант комплектации"')}</fieldset>`;
+ return `<fieldset class="china-item box form"><div class="section"><h2>Товар 1</h2>${ib('drop-china','Убрать товар','x')}</div>${field('url','Ссылка на товар','type="url" maxlength="2048" placeholder="https://item.taobao.com/…"')}
+ <label>Фото товара с ценой<input type="file" name="photo" accept="image/*"><span class="uploadlabel">${icon('image-plus',20)} Выбрать фото</span></label></fieldset>`;
 }
-const estimateSource={photo:'по фото',link:'по ссылке',customer:'по вашим данным'};
+const legacyChina=r=>r.priceOnly!==true&&r.pricingMode!=='price-only'&&(r.shipping!=null||r.commission!=null||r.kg!=null);
+const estimateSource={photo:'обнаружена по фото',link:'обнаружена по ссылке',customer:'введена вами'};
 const quoteExpired=r=>!!r.expiresAt&&Date.parse(r.expiresAt)<=Date.now();
 const quoteDate=d=>new Date(d).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Minsk'});
 function itemDisplay(v,i,editable){
- const correction=editable;
- return `<fieldset class="china-line form" data-index="${i}"><div>${i+1}. <a class="source" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${esc(s.kinds[v.kind]||'Товар')} ${icon('arrow-up-right',14)}</a> · ${v.qty??1} шт. · ≈ ${v.kg} кг/шт.
- <small>${v.cny==null?'Цену прочитать не удалось':num(v.cny)+' CNY/шт. '+(estimateSource[v.priceSource]||'')}${v.weightSource==='default'?' · примерный вес, уточните тип':v.weightSource==='vision'?' · вес оценён по изображению':v.weightSource==='auto'?' · вес по типу товара':''}</small></div>
- ${correction?field('cny','Цена за 1 шт., юани','inputmode="decimal" maxlength="10" placeholder="Например, 129,90" value="'+(v.cny??'')+'" data-start="'+(v.cny??'')+'"'):''}
- ${editable?`<div class="pair">${field('qty','Количество, шт.','type="number" min="1" max="99" step="1" required value="'+(v.qty??1)+'" data-start="'+(v.qty??1)+'"')}${field('size','Размер','maxlength="60" value="'+esc(v.size)+'" data-start="'+esc(v.size)+'"')}</div>
- ${field('color','Цвет','maxlength="60" value="'+esc(v.color)+'" data-start="'+esc(v.color)+'"')}
- ${field('comment','Комментарий','maxlength="250" value="'+esc(v.comment)+'" data-start="'+esc(v.comment)+'"')}`:`<small>${esc([v.size&&'Размер '+v.size,v.color,v.comment].filter(Boolean).join(' · '))}</small>`}
- ${editable&&v.weightSource!=='label'?`<label>Уточнить тип<select name="kind" data-start="${esc(v.kind)}">${kindOptions(v.kind)}</select></label>`:''}</fieldset>`;
+ return `<fieldset class="china-line form" data-index="${i}"><div>${i+1}. ${v.url?`<a class="source" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">Товар ${icon('arrow-up-right',14)}</a>`:'Товар по фото'}${v.qty>1?' · '+v.qty+' шт.':''}
+ ${v.photo?`<img class="china-source-photo" src="${esc(v.photo)}" loading="lazy" referrerpolicy="no-referrer" alt="Фото товара ${i+1}">`:''}<small>${v.cny==null?'Цену прочитать не удалось':num(v.cny)+' CNY'+(v.qty>1?'/шт.':'')+' '+(estimateSource[v.priceSource]||'')}</small></div>
+ ${editable?field('cny',v.qty>1?'Цена за 1 шт., юани':'Точная цена товара, юани','inputmode="decimal" maxlength="10" placeholder="Например, 129,90" value="'+(v.cny??'')+'" data-start="'+(v.cny??'')+'"'):''}
+ ${[v.size,v.color,v.comment].some(Boolean)?'<small>'+esc([v.size&&'Размер '+v.size,v.color,v.comment].filter(Boolean).join(' · '))+'</small>':''}</fieldset>`;
 }
 function estimateCard(r){
  const editable=!r.orderId&&!r.paid&&['pending','estimated'].includes(r.status);
  const open=!r.orderId&&!r.paid&&['pending','estimated','confirmed'].includes(r.status);
- const rows=r.items.map((v,i)=>itemDisplay(v,i,editable)).join('');
+ const legacy=legacyChina(r),rows=r.items.map((v,i)=>itemDisplay(v,i,editable)).join('');
  const expired=open&&r.status==='confirmed'&&quoteExpired(r);
  return `<article class="box estimate" id="${esc(r.id)}"><small>${date(r.createdAt)} · ${r.orderDeleted?'Связанный заказ удалён':r.orderId?'Заказ · '+(status[r.orderStatus]||'Оформлен'):r.status==='cancelled'?'Отменена':r.status==='pending'?'Уточняем цену':r.status==='estimated'?'Предварительный расчёт':expired?'Срок расчёта истёк':'Расчёт подтверждён'}</small><h2>Заявка ${esc(r.id)}</h2>
- ${editable&&r.items.some(v=>v.cny==null||v.weightSource==='default')?btn('china-retry:'+r.id,'Повторить распознавание','secondary','refresh-cw'):''}
- ${editable?`<form class="correction" data-id="${esc(r.id)}">${r.total==null?'<p>Укажите цену в юанях для позиций без цены или дождитесь ответа менеджера.</p>':''}${rows}<button class="secondary">Пересчитать заявку</button></form>`:rows}
- <div class="summary"><span>Товары<b>${r.goods==null?'Уточняются':byn(r.goods)}</b></span><span>Общий вес<b>≈ ${r.kg} кг</b></span>
- <span>Доставка<b>≈ ${byn(r.shipping)}</b></span>${r.commissionPercent>0?`<span>Комиссия магазина (${r.commissionPercent}%)<b>${r.commission==null?'Уточняется':byn(r.commission)}</b></span>`:''}${r.total==null?'':'<strong>Итого ≈ '+allPrices(r.total)+'</strong>'}</div>
- <small>1 CNY = ${num(r.rate)} BYN. Доставка из Китая по ${num(r.shippingPerKg??20)} BYN за кг. ${r.status==='confirmed'?'Сумма подтверждена менеджером. Доставку по Беларуси согласуем отдельно.':'Вес и доставка ориентировочные.'}</small>
- <p>Оплата · ${payName(r)||'Выберите способ'}</p>
+ ${editable&&r.items.some(v=>v.cny==null)?btn('china-retry:'+r.id,'Повторить распознавание','secondary','refresh-cw'):''}
+ ${editable?`<form class="correction" data-id="${esc(r.id)}">${r.total==null?'<p>Не удалось распознать цену. Введите точную цену товара в юанях для каждой позиции без цены.</p>':''}${rows}<button class="secondary">Сохранить цену и пересчитать</button></form>`:rows}
+ <div class="summary"><span>Стоимость товара<b>${r.goods==null?'Уточняется':byn(r.goods)}</b></span>${legacy&&r.shipping>0?`<span>Доставка по прежнему расчёту<b>${byn(r.shipping)}</b></span>`:''}${legacy&&r.commission>0?`<span>Комиссия по прежнему расчёту<b>${byn(r.commission)}</b></span>`:''}${r.total==null?'':'<strong>Итого '+allPrices(r.total)+'</strong>'}</div>
+ <small>1 CNY = ${num(r.rate)} BYN. ${r.status==='confirmed'?'Сумма подтверждена менеджером. Доставку по Беларуси согласуем отдельно.':'Цена товара в BYN по курсу заявки.'}</small>
+ ${r.payment?'<p>Оплата · '+payName(r)+'</p>':''}
  ${open&&r.status==='confirmed'&&r.expiresAt?`<p class="hint">${expired?'Срок действия истёк. Попросите менеджера обновить расчёт.':'Расчёт действителен до '+esc(quoteDate(r.expiresAt))+' (Минск).'}</p>`:''}
  ${open&&r.status==='confirmed'&&!expired?btn('china-checkout:'+r.id,'Оформить заказ','primary','arrow-right'):''}
  ${r.orderId&&!r.orderDeleted?btn('china-linked:'+r.orderId,'Открыть заказ №'+esc(r.orderId),'secondary','shopping-bag'):''}
  ${open?btn('china-withdraw:'+r.id,'Отменить заявку','link'):''}
- ${open?`<details ${!r.payment?'open':''}><summary>${r.payment?'Изменить способ оплаты':'Выбрать способ оплаты'} ${icon('chevron-down',17)}</summary><form class="china-payment form" data-id="${esc(r.id)}">${payFields(r)}<button class="primary">Сохранить</button></form></details>`:''}</article>`;
+ ${open&&r.status==='confirmed'?`<details><summary>${r.payment?'Изменить способ оплаты':'Выбрать способ оплаты'} ${icon('chevron-down',17)}</summary><form class="china-payment form" data-id="${esc(r.id)}">${payFields(r)}<button class="primary">Сохранить</button></form></details>`:''}</article>`;
 }
 function chinaCheckout(){
  const r=s.china.find(v=>v.id===here().id);
@@ -475,31 +466,31 @@ function chinaCheckout(){
  <fieldset class="form" id="delivery" hidden disabled>
  ${deliveryAddressFields()}
  </fieldset><p class="hint">Доставку по Беларуси согласуем отдельно.</p></div>
- ${payFields(r)}<div class="box"><div class="summary"><span>Товары<b>${byn(r.goods)}</b></span><span>Доставка из Китая<b>${byn(r.shipping)}</b></span>${r.commissionPercent>0?`<span>Комиссия магазина<b>${byn(r.commission)}</b></span>`:''}<strong>Итого<b>${byn(r.total)}</b></strong></div>
+ ${payFields(r)}<div class="box"><div class="summary"><span>Стоимость товара<b>${byn(r.goods)}</b></span>${legacyChina(r)&&r.shipping>0?`<span>Доставка по прежнему расчёту<b>${byn(r.shipping)}</b></span>`:''}${legacyChina(r)&&r.commission>0?`<span>Комиссия по прежнему расчёту<b>${byn(r.commission)}</b></span>`:''}<strong>Итого<b>${byn(r.total)}</b></strong></div>
  <label class="radio"><input type="checkbox" required>Согласен на обработку данных для заказа</label>${btn('terms','Политика конфиденциальности','link')}
  <button class="primary">Подтвердить заказ ${icon('arrow-right',19)}</button></div></form></div>`;
 }
 function chinaPage(){
- const terms=s.chinaPricing||{shippingPerKg:20,commissionPercent:0,quoteValidityDays:3};
+ const terms=s.chinaPricing||{quoteValidityDays:3};
  return `<div class="narrow"><h1>Заказать из Китая</h1>
- <p>Добавьте ссылку и фото для каждого товара. Лучше всего подойдёт скриншот с ценой одной единицы (не итог корзины), например ¥ 129.90.</p>
- <div class="notice">${icon('truck')}<div>1 CNY = ${num(s.rates.CNY)} BYN · ${num(terms.shippingPerKg)} BYN за кг${terms.commissionPercent>0?' · Комиссия '+terms.commissionPercent+'% от товара':''}<small>Подтверждённый расчёт действителен ${terms.quoteValidityDays} дн. Оценим вес по описанию, маркировке или типу товара. Если данных мало, примем вес за 0,5 кг. Итог согласуем индивидуально.</small></div></div>
+ <p>Добавьте ссылку на товар или фото с ценой. Можно приложить и то и другое. Лучше всего подойдёт скриншот с точной ценой, например ¥ 129.90.</p>
+ <div class="notice">${icon('banknote')}<div>1 CNY = ${num(s.rates.CNY)} BYN<small>Определим цену по фото или ссылке и пересчитаем её в BYN. Подтверждённый расчёт действителен ${terms.quoteValidityDays} дн.</small></div></div>
  <form id="china" class="form"><div id="china-items">${chinaItem()}</div>${btn('more-china','Ещё товар','secondary','plus')}
  <p class="hint">Добавляйте сколько нужно позиций. Если не сможем прочитать цену по фото или ссылке, попросим ввести её вручную. Не загружайте личные данные.</p>
- ${payFields()}<button class="primary">Отправить на расчёт ${icon('arrow-right',19)}</button></form>
+ <button class="primary">Узнать цену ${icon('arrow-right',19)}</button></form>
  ${s.china.map(estimateCard).join('')}</div>`;
 }
 async function reviseChina(form,fd){
  const correction=form.classList.contains('correction'),id=form.dataset.id;
  const items=correction?[...form.querySelectorAll('.china-line')].flatMap(row=>{
    const edits={};
-   for(const name of ['cny','qty','size','color','comment','kind']){
+   for(const name of ['cny']){
      const input=row.querySelector('[name='+name+']');
-     if(input&&input.value!==input.dataset.start&&(name!=='cny'&&name!=='kind'||input.value))edits[name]=input.value;
+     if(input&&input.value!==input.dataset.start&&input.value)edits[name]=input.value;
    }
    return Object.keys(edits).length?[{index:Number(row.dataset.index),...edits}]:[];
  }):[];
- if(correction&&!items.length)throw Error('Для пересчёта измените цену, тип или характеристики товара');
+ if(correction&&!items.length)throw Error('Введите точную цену товара в юанях');
  await api('/api/china/'+id+(correction?'/correct':'/payment'),correction?{items}:fd);
  await refresh();here().target=id;
  if(here().page==='estimate')here().result=s.china.find(r=>r.id===id);
@@ -530,9 +521,9 @@ async function submitChina(form){
  };
  const files=rows.map((row,i)=>{
    const file=row.querySelector('[name=photo]').files[0];
-   if(!file)throw Error('Товар '+(i+1)+'. Прикрепите фото.');
    const url=row.querySelector('[name=url]').value.trim();
-   if(!/^https:\/\//i.test(url))throw Error('Товар '+(i+1)+'. Нужна ссылка HTTPS.');
+   if(!file&&!url)throw Error('Товар '+(i+1)+'. Добавьте ссылку или фото.');
+   if(url&&!/^https:\/\//i.test(url))throw Error('Товар '+(i+1)+'. Нужна ссылка HTTPS.');
    return {row,file,url};
  });
  try{
@@ -543,16 +534,14 @@ async function submitChina(form){
      const items=[];
      for(const {row,file,url} of files.slice(offset,offset+2)){
        submit.textContent='Загружаем товар '+(offset+items.length+1)+' из '+rows.length;
-       if(!row.dataset.photo)row.dataset.photo=(await send('media',file)).url;
-       items.push({photo:row.dataset.photo,url,kind:row.querySelector('[name=kind]').value,
-         ...Object.fromEntries(['qty','size','color','comment'].map(name=>[name,row.querySelector('[name='+name+']').value]))});
+       if(file&&!row.dataset.photo)row.dataset.photo=(await send('media',file)).url;
+       items.push({...url?{url}:{},...file?{photo:row.dataset.photo}:{}});
      }
      submit.textContent='Считываем цены · '+(offset+items.length)+' из '+rows.length;
      await send('part',{requestId,offset,items});
    }
-   submit.textContent='Считаем общий вес и доставку…';
-   const {payment,paymentOption}=Object.fromEntries(new FormData(form));
-   const result=await send('finish',{requestId,count:rows.length,payment,paymentOption});
+   submit.textContent='Пересчитываем цену в BYN…';
+   const result=await send('finish',{requestId,count:rows.length});
    s.china.unshift(result);go('estimate',{result});
  } finally {
    for(const row of rows)row.disabled=false;
@@ -626,7 +615,7 @@ async function handle(action,button){
      await refresh();
      if(here().page==='estimate')here().result=s.china.find(r=>r.id===k);
      here().target=k;await render();
-     toast(result.improved?'Расчёт обновлён':'Точную цену или тип не удалось определить. Уточните вручную.');
+     toast(result.improved?'Расчёт обновлён':'Точную цену не удалось определить. Введите её вручную.');
    }finally{busy=false;button.disabled=false;button.innerHTML=original}
    return;
  }

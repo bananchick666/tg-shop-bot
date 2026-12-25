@@ -75,9 +75,9 @@ test('China batches retain all rows, separate owners, retry once and notify once
  const a=await call(101,'finish',{requestId,count:8});
  const b=await call(101,'finish',{requestId,count:8});
  assert.equal(a.id,b.id);assert.equal(events.length,1);assert.equal(a.items.length,8);
- assert.equal(a.kg,4);assert.equal(a.shipping,80);assert.equal(a.goods,400);assert.equal(a.total,480);
+ assert.equal(a.priceOnly,true);assert.equal(a.kg,undefined);assert.equal(a.shipping,undefined);assert.equal(a.goods,400);assert.equal(a.total,400);
  const edited=await fetch(root+'/api/admin/china/'+a.id,{method:'POST',headers:{'content-type':'application/json','x-telegram-init-data':signed(100)},body:JSON.stringify({items:a.items.map(()=>({cny:120,kg:1}))})});
- assert.equal(edited.status,200);assert.equal((await edited.json()).request.total,640);
+ assert.equal(edited.status,200);assert.equal((await edited.json()).request.total,480);
 });
 
 test('confirmed China quote converts once to a normal order with private payments, delivery, status and cancellation',async t=>{
@@ -94,7 +94,7 @@ test('confirmed China quote converts once to a normal order with private payment
  const items=[{url:'https://item.taobao.com/item.htm?id=123456',photo:'/media/9fa574e0-db98-4a14-9e45-e86d27770080',cny:100,kg:1.5}];
  const q={id:'CN-TEST0001',userId:'101',username:'person101',customerNo:'10001',createdAt:new Date().toISOString(),status:'estimated',...china.quote(items,.5)};
  await db.transact(s=>{s.china.push(q,{...q,id:'CN-TEST0002'},{...q,id:'CN-TEST0003'});s.payments.card='private';});
- const body={expectedTotal:80,delivery:'delivery',firstName:'A',lastName:'B',phone:'+375291234567',europostAddress:'Гомель 123',payment:'card',paymentDetails:'ignored'};
+ const body={expectedTotal:50,delivery:'delivery',firstName:'A',lastName:'B',phone:'+375291234567',europostAddress:'Гомель 123',payment:'card',paymentDetails:'ignored'};
  await call(101,'china/'+q.id+'/checkout',body,409);
  await call(102,'china/'+q.id+'/checkout',body,404);
  await call(100,'admin/china/'+q.id,{items:[{cny:100,kg:1.5}]});
@@ -102,7 +102,7 @@ test('confirmed China quote converts once to a normal order with private payment
  await call(101,'china/'+q.id+'/checkout',{...body,phone:''},400);
  const [one,two]=await Promise.all([call(101,'china/'+q.id+'/checkout',body),call(101,'china/'+q.id+'/checkout',body)]);
  assert.equal(one.order.id,two.order.id);
- assert.equal(one.order.total,80);assert.equal(one.order.goods,50);assert.equal(one.order.shipping,30);
+ assert.equal(one.order.total,50);assert.equal(one.order.goods,50);assert.equal(one.order.shipping,undefined);assert.equal(one.order.priceOnly,true);
  assert.equal(one.order.items[0].price,50);assert.equal(one.order.delivery,'delivery');assert.equal(one.details,'private');
  assert.equal(events.filter(x=>x[0]==='notifyOrder').length,1);
  assert.equal((await call(101,'shop')).china.find(r=>r.id===q.id).orderId,one.order.id);
@@ -126,7 +126,7 @@ test('confirmed China quote converts once to a normal order with private payment
  assert.equal(final.china.find(r=>r.id==='CN-TEST0003').paid,true);
 });
 
-test('China 2.2 confirms frozen terms, expires and reconfirms, converts multi-unit totals exactly',async t=>{
+test('Historical confirmed China quote retains frozen terms, expires and reconfirms without retroactive price changes',async t=>{
  const db=makeStore({init:initialState}), events=[];
  const bot=new Proxy({},{get:(_,key)=>async data=>events.push([key,data])});
  const app=makeApp({db,token,adminId:'100',bot,secret:'test',url:'https://example.org'});
@@ -139,11 +139,11 @@ test('China 2.2 confirms frozen terms, expires and reconfirms, converts multi-un
  const china=require('../lib/china');
  const terms={shippingPerKg:25.5,commissionPercent:10,quoteValidityDays:2};
  await call(100,'admin/settings',{chinaPricing:terms});
- assert.deepEqual((await call(101,'shop')).chinaPricing,terms);
+ assert.deepEqual((await call(101,'shop')).chinaPricing,{quoteValidityDays:2});
  await call(101,'admin/settings',{chinaPricing:{commissionPercent:50}},403);
- await call(100,'admin/settings',{chinaPricing:{shippingPerKg:-1}},400);
+ await call(100,'admin/settings',{chinaPricing:{quoteValidityDays:0}},400);
  const rows=[{url:'https://example.com/item',photo:'/media/9fa574e0-db98-4a14-9e45-e86d27770080',cny:20.21,kg:.15,qty:3,size:'XL',color:'Чёрный',comment:'P99'}];
- const q={id:'CN-TEST-TERMS',userId:'101',createdAt:new Date().toISOString(),status:'estimated',...china.quote(rows,.5,terms)};
+ const q={id:'CN-TEST-TERMS',userId:'101',createdAt:new Date().toISOString(),status:'confirmed',...china.quote(rows,.5,terms)};
  await db.transact(s=>{s.china.push(q)});
  await call(100,'admin/settings',{chinaPricing:{shippingPerKg:99,commissionPercent:30,quoteValidityDays:5},rates:{CNY:1}});
  const confirm=()=>call(100,'admin/china/'+q.id,{items:[{cny:20.21,kg:.15,qty:1,shippingPerKg:1}]});
