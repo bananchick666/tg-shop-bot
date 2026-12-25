@@ -351,7 +351,8 @@ function orderProgress(o){
  return '<ol class="order-progress" aria-label="Этапы доставки">'+steps.map((label,i)=>'<li class="'+(i<=stage?'done':'')+'" '+(i===stage?'aria-current="step"':'')+'><span></span>'+label+'</li>').join('')+'</ol>';
 }
 function paymentActions(o){
- if(o.paid||o.total<=0||o.payment==='cash'||o.cancelRequested||['completed','cancelled'].includes(o.status))return '';
+ if(o.paid||o.total<=0||o.cancelRequested||['completed','cancelled'].includes(o.status))return '';
+ if(o.payment==='cash')return o.cashHoldUntil&&o.status==='new'?'<small>Резерв до '+esc(new Date(o.cashHoldUntil).toLocaleString('ru-RU',{timeZone:'Europe/Minsk'}))+' (Минск), пока магазин не подтвердит заказ.</small>':'';
  const deadline=o.reserveUntil&&!o.paymentClaimAt?'<small>Резерв до '+esc(new Date(o.reserveUntil).toLocaleString('ru-RU',{timeZone:'Europe/Minsk'}))+' (Минск). Если вы оплатили, сообщите до истечения срока.</small>':'';
  return '<div class="order-pay-actions">'+deadline+(o.paymentClaimAt?'<p>Оплата ожидает проверки менеджером.</p>':'')+btn('claim-payment:'+o.id,o.paymentClaimAt?(o.receiptAttached?'Заменить чек':'Прикрепить чек'):'Я оплатил',o.paymentClaimAt?'secondary':'primary','check')+'</div>';
 }
@@ -556,18 +557,19 @@ async function render(restore=false){
  chrome();
  const v=here();
  if(v.page==='rewards'){
-   if(!$('#rewards-css'))document.head.insertAdjacentHTML('beforeend','<link id="rewards-css" rel="stylesheet" href="/rewards.css?v=22">');
+   if(!$('#rewards-css'))document.head.insertAdjacentHTML('beforeend','<link id="rewards-css" rel="stylesheet" href="/rewards.css?v=227">');
    root.innerHTML='<div class="waiting">Загружаем призы…</div>';
    try{
-     const {mountRewards}=await import('/rewards.js?v=22');
+     const {mountRewards}=await import('/rewards.js?v=227');
      if(here()===v)await mountRewards(root,{api,toast,esc,icon,refresh,back,tab:v.tab,admin:!!v.admin&&s.isAdmin,motion,botName:s.botName,login,guest:!s.client,publicRules:s.rewardRules,
         applyCoupon(coupon){promo=coupon;save('promo'+userKey(),promo);go('cart',{},true)}});
    }catch(e){if(here()===v)root.innerHTML=empty('circle-alert','Не удалось открыть',esc(e.message),'back','Вернуться')}
  }else if(v.page==='admin'&&s.isAdmin){
-   if(!$('#admin-css'))document.head.insertAdjacentHTML('beforeend','<link id="admin-css" rel="stylesheet" href="/admin.css?v=22">');
+   if(!$('#admin-css'))document.head.insertAdjacentHTML('beforeend','<link id="admin-css" rel="stylesheet" href="/admin.css?v=227">');
    root.innerHTML='<div class="waiting">Загружаем управление…</div>';
    try{
-     const {mountAdmin}=await import('/admin.js?v=22');
+     const asset=await api('/api/admin/script');
+     const {mountAdmin}=await import(asset.url);
      if(here()===v)await mountAdmin(root,{api,toast,icon,esc,refresh,back,categories,subs,openPrizes:tab=>go('rewards',{admin:true,tab})});
    }catch(e){root.innerHTML=empty('circle-alert','Не удалось открыть',esc(e.message),'back','Вернуться')}
  }else root.innerHTML=(pages[v.page]||home)();
@@ -813,6 +815,12 @@ async function start(){
  try{
   tg?.ready();if(tg?.initData){tg.expand();tg.BackButton?.onClick(back);setTheme()}
   await refresh();
+  if(s.telegramRequired){
+    nav.hidden=true;
+    const link='https://t.me/'+encodeURIComponent(s.botName||'shopp66_bot')+'?start=shop';
+    root.innerHTML='<div class="empty"><div>'+icon('shopping-bag',32)+'</div><h2>'+esc(s.brand)+'</h2><p>Магазин доступен в Telegram. Откройте бота, чтобы посмотреть товары и оформить заказ.</p><a class="primary" href="'+esc(link)+'">Открыть в Telegram</a></div>';
+    return;
+  }
   const local=load(userKey(),{});
   cart=s.client?.cart??local.cart??[];favorites=s.client?.favorites??local.favorites??[];fixCart();
   const stored=load('promo'+userKey(),null);

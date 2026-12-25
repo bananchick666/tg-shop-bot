@@ -33,7 +33,9 @@ test('exact variant stock, partial oversell rejected, old stock remains valid, e
  assert.equal(shop.stockFor(legacy),1);
  const o=shop.checkout(s,body(legacy,'request-3','','','cash'),{id:1},moment).order;
  assert.equal(o.reserveUntil,undefined);
- assert.equal(flow.expire(s,moment+99999999).length,0);
+ assert.equal(flow.expire(s,moment+86400000-1).length,0);
+ assert.equal(flow.expire(s,moment+86400000).length,1);
+ assert.equal(legacy.stock,1);
 });
 test('claimed, paid and sent orders are protected against expiry; customer cancellation is manual',()=>{
  const s=shop.initialState(),p=product(s);

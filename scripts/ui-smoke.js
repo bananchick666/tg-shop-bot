@@ -26,7 +26,7 @@ function signed(id){
   s.china.push({id:'CN-SMOKE',userId:'101',customerNo:'10001',createdAt:new Date().toISOString(),status:'confirmed',...q});
  });
  const bot=new Proxy({},{get:(_,key)=>async()=>{}});
- const app=makeApp({db,token,adminId:'100',bot,secret:'test',url:'https://example.org',health:{botName:'test_bot'},rewardMember:async()=>true});
+ const app=makeApp({db,token,adminId:'100',bot,secret:'test',requireTelegram:true,url:'https://example.org',health:{botName:'test_bot'},rewardMember:async()=>true});
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  let browser;
  try{
@@ -40,7 +40,7 @@ function signed(id){
   console.log('Opening fixture account',id);
   const p=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'});
   p.on('pageerror',e=>errors.push(String(e)));
-  const stub={initData:signed(id),colorScheme:'light'};
+  const stub={initData:id?signed(id):'',colorScheme:'light'};
   await p.route('https://telegram.org/js/**',route=>route.fulfill({contentType:'application/javascript',body:'window.Telegram={WebApp:{...'+JSON.stringify(stub)+',initDataUnsafe:{},ready(){},expand(){},isVersionAtLeast(){return true},setHeaderColor(){},setBackgroundColor(){},BackButton:{onClick(){},show(){},hide(){}},HapticFeedback:{impactOccurred(){}}}};'}));
   return p;
  };
@@ -51,6 +51,10 @@ function signed(id){
   assert.ok(sw<=w+1,tag+' overflow '+w+' → '+sw);
   checks++;
  };
+ const guest=await newPage(null);
+ await load(guest,'/','a[href*="start=shop"]');
+ assert.equal(await guest.locator('[data-act="cat:clothes"]').count(),0);
+ await guest.close();checks++;
  const customer=await newPage(101);
  await load(customer,'/','[data-act="cat:clothes"]');
  for(const width of [320,360,375,390,430,768,1024,1440,1920]){

@@ -1,6 +1,6 @@
 {
   "name": "tg-shop-bot",
-  "version": "2.2.6",
+  "version": "2.2.7",
   "description": "Telegram Mini App Shop",
   "main": "index.js",
   "private": true,
@@ -13,14 +13,14 @@
     "postinstall": "node scripts/install-native-ocr.js"
   },
   "dependencies": {
-    "@tesseract.js-data/chi_sim": "^1.0.0",
-    "@tesseract.js-data/eng": "^1.0.0",
-    "compression": "^1.8.1",
-    "dotenv": "^17.2.3",
-    "express": "^5.2.1",
-    "express-rate-limit": "^8.2.1",
-    "helmet": "^8.1.0",
-    "sharp": "^0.35.6",
-    "tesseract.js": "^7.0.0"
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "compression": "1.8.2",
+    "dotenv": "17.4.2",
+    "express": "5.2.1",
+    "express-rate-limit": "8.7.6",
+    "helmet": "8.3.1",
+    "sharp": "0.35.6",
+    "tesseract.js": "7.0.0"
   }
 }

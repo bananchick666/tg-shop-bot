@@ -10,7 +10,7 @@ create table public.shop_media (
 );
 revoke all on public.shop_state, public.shop_media from public, anon, authenticated;
 grant select,insert,update on public.shop_state to anon;
-grant select,insert,delete on public.shop_media to anon;
+grant select,insert on public.shop_media to anon;
 alter table public.shop_state enable row level security;
 alter table public.shop_media enable row level security;
 do $$

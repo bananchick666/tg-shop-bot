@@ -437,7 +437,7 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
         ${line('Оплата', payment(o))}
         ${line('Статус оплаты',o.total===0?'Доплата не требуется':o.paid?'Оплата получена':o.paymentClaimAt?'Ожидает проверки':'Не подтверждена')}
         ${o.receiptAttached?button('view-receipt','Открыть чек','image',o.id):''}
-        ${o.reserveUntil&&!o.paid&&!o.paymentClaimAt?line('Резерв до',when(o.reserveUntil)):''}
+        ${(o.reserveUntil||o.status==='new'&&o.cashHoldUntil)&&!o.paid&&!o.paymentClaimAt?line('Резерв до',when(o.reserveUntil||o.cashHoldUntil)):''}
         ${line('Получение', o.delivery === 'pickup' ? 'Самовывоз в Гомеле' : 'Европочта')}
         ${o.lastName || o.firstName ? line('Получатель', [o.lastName, o.firstName, o.middleName].filter(Boolean).join(' ')) : ''}
         ${o.phone ? line('Телефон', o.phone) : ''}

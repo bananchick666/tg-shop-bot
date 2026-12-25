@@ -4,7 +4,7 @@ const {makeApp}=require('../lib/http'),{makeStore}=require('../lib/storage'),sho
 const token='only-tests';
 function signed(id){const p=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),user:JSON.stringify({id,first_name:'Тест'})});p.append('hash',createHmac('sha256',createHmac('sha256','WebAppData').update(token).digest()).update([...p].map(pair=>pair.join('=')).join('\n')).digest('hex'));return p.toString()}
 (async()=>{
- const db=makeStore({init:shop.initialState}),app=makeApp({db,token,adminId:'100',bot:new Proxy({},{get:()=>async()=>{}}),secret:'test',url:'https://example.test'});
+ const db=makeStore({init:shop.initialState}),app=makeApp({db,token,adminId:'100',bot:new Proxy({},{get:()=>async()=>{}}),secret:'test',requireTelegram:true,url:'https://example.test'});
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  const root='http://127.0.0.1:'+server.address().port;
  const term=await db.transact(s=>{

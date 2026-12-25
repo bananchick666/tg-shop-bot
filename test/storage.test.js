@@ -60,11 +60,14 @@ test('encrypted backup contains state and paged media; offline isolated restore 
  const live=makeStore(config);await live.read();
  const ids=await Promise.all(Array.from({length:103},(_,i)=>live.put(Buffer.from('private-photo-'+i),'101')));
  await live.transact(s=>s.products.push({name:'private-name',images:['/media/'+ids[102]]}));
+ const receiptOwner='receipt:ABCDEF012345:1234567890123456';
+ const receiptId=await live.put(Buffer.from('receipt'),receiptOwner);
  const archive=await live.exportBackup();
  assert.ok(!archive.includes(Buffer.from('private-name')));assert.ok(!archive.includes(Buffer.from('private-photo')));
- const summary=await verifyBackup(archive,key);assert.equal(summary.mediaCount,103);assert.equal(summary.products,1);
+ const summary=await verifyBackup(archive,key);assert.equal(summary.mediaCount,104);assert.equal(summary.products,1);
  const restored=await restoreIsolated(archive,key);assert.equal((await restored.read()).products[0].name,'private-name');
  assert.equal((await restored.get(ids[102])).bytes.toString(),'private-photo-102');assert.equal((await restored.get(ids[102])).owner,'101');
+ assert.equal((await restored.get(receiptId)).owner,receiptOwner);
  // This reader is offline and isolated from subsequent writes.
  await live.transact(s=>s.products=[]);assert.equal((await restored.read()).products.length,1);
  await assert.rejects(verifyBackup(archive,'2'.repeat(64)));

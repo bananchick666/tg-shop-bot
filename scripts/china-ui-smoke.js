@@ -17,7 +17,7 @@ function signed(id){
 (async()=>{
  const db=makeStore({init:initialState});
  const bot=new Proxy({},{get:()=>async()=>{}});
- const app=makeApp({db,token,adminId:'100',bot,secret:'test',url:'https://example.org'});
+ const app=makeApp({db,token,adminId:'100',bot,secret:'test',requireTelegram:true,url:'https://example.org'});
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  let browser;
  try{

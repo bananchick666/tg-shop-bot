@@ -63,11 +63,13 @@ async function main(){
     await require('./lib/import').importCatalog(db);
     await db.transact(s=>{require('./lib/rewards').applyRecommendedOdds(s);require('./lib/china').migratePriceOnly(s)});
   }
-  const app=makeApp({db,token,adminId,url,secret,health});
-  app.listen(Number(env.PORT)||3000,'0.0.0.0',()=>{
+  const {brand,contact}=await db.read();
+  const app=makeApp({db,token,adminId,url,secret,health,requireTelegram:production,landingInfo:{brand,contact}});
+  const server=app.listen(Number(env.PORT)||3000,'0.0.0.0',()=>{
     console.log('Shop 2 ready. Storage:',db.remote?'Supabase':'local memory');
     if(token&&url.startsWith('https://'))initialize(app.locals.bot);
     if(env.RENDER&&db.remote)setTimeout(()=>verifyOcrRelease().catch(()=>console.warn('China OCR release self-test failed')),12000).unref();
   });
+  server.headersTimeout=15000;server.requestTimeout=90000;server.keepAliveTimeout=5000;
 }
 main().catch(e=>{console.error('Shop initialization failed',/^Storage HTTP \d+$/.test(e.message)?e.message:e.name);process.exitCode=1});
