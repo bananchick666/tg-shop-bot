@@ -257,18 +257,18 @@ function gift(){
  if(promo?.kind!=='gift')return 0;
  return Math.max(0,...cart.map(v=>cents(v.sample?find(v.id).samplePrice:find(v.id).price)).filter(v=>v<=cents(promo.amount)));
 }
-const discountItemLimit=()=>s.rewardRules?.discountItemLimit??100;
-const discountSubtotal=()=>cart.reduce((sum,v)=>{const p=find(v.id),price=cents(v.sample?p.samplePrice:p.price);return sum+(price>0&&price<=cents(discountItemLimit())?price*v.qty:0)},0);
-const discountCents=()=>{const sum=discountSubtotal();return sum-Math.round(sum*(100-(promo?.discount||0))/100)};
+const discountCartLimit=()=>s.rewardRules?.discountCartLimit??100;
+const benefitsAllowed=()=>subtotal()>0&&subtotal()<=cents(discountCartLimit());
+const discountCents=()=>{const sum=benefitsAllowed()?subtotal():0;return sum-Math.round(sum*(100-(promo?.discount||0))/100)};
 const due=()=>subtotal()-discountCents()-gift();
-const bonusCap=()=>Math.min(due(),cents(s.rewards.balance));
+const bonusCap=()=>benefitsAllowed()?Math.min(due(),cents(s.rewards.balance)):0;
 const spent=()=>Math.min(bonusCap(),cents(bonus))/100;
 const total=()=>(due()-cents(spent()))/100;
 function summary(){return `<div class="summary"><span>Товары <b>${byn(subtotal()/100)}</b></span>${promo?`<span>${promo.kind==='gift'?'Подарок':'Скидка '+promo.discount+'%'} <b>−${byn((subtotal()-due())/100)}</b></span>`:''}${spent()?`<span>Оплата бонусами <b>−${byn(spent())}</b></span>`:''}<strong>Итого <b>${byn(total())}</b></strong>${currency!=='BYN'?'<small>'+money(total())+'</small>':''}</div>`}
 function extras(){
  return `${s.rewards.coupons.length?row('wallet','gift','Мои промокоды и подарки','Доступно · '+s.rewards.coupons.length):''}
  ${bonusCap()?`<form class="bonus form" id="bonus"><label>Списать бонусы · до ${byn(bonusCap()/100)}<input name="amount" type="number" step="0.01" min="0" max="${bonusCap()/100}" inputmode="decimal" value="${spent()}"></label><div class="pair">${btn('max-bonus','Списать все','secondary')}<button class="primary">Применить</button></div></form>`:''}
- ${promo?.discount>0?`<p>Скидка действует на товары до ${byn(discountItemLimit())} включительно.${!discountSubtotal()?' Добавьте подходящий товар или уберите промокод.':''}</p>`:''}
+ ${promo?.discount>0||s.rewards.balance>0?`<p${!benefitsAllowed()?' role="status"':''}>Скидки и бонусы действуют на корзину до ${byn(discountCartLimit())} включительно (до скидок).${!benefitsAllowed()?' Уменьшите сумму корзины. Бонусы не списываются.'+(promo?.discount>0?' Или уберите промокод.':''):''}</p>`:''}
  ${promo?.kind==='gift'&&!gift()?`<p>Для подарка нужен товар до ${byn(promo.amount)}. Добавьте его или уберите купон.</p>`:''}`;
 }
 function payGlyph(key,size=21){
@@ -704,7 +704,7 @@ async function handle(action,button){
    if(!s.client)return login();
    if(!cart.length)return;
    if(promo?.kind==='gift'&&!gift())throw Error('Добавьте подходящий товар или уберите купон');
-   if(promo?.discount>0&&!discountSubtotal())throw Error('Скидка действует на товары до '+byn(discountItemLimit())+' включительно. Добавьте подходящий товар или уберите промокод.');
+   if(promo?.discount>0&&!benefitsAllowed())throw Error('Скидка действует на корзину до '+byn(discountCartLimit())+' включительно. Уменьшите сумму корзины или уберите промокод.');
    return go('checkout',{requestId:crypto.randomUUID()});
  }
  if(a==='review'){

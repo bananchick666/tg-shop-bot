@@ -114,6 +114,7 @@ test('settings update validated atomically, unrelated state cannot be replaced',
 
 test('promos are normalized, time-limited by Minsk calendar day and usage capped', () => {
   const { state: s, body } = shop();
+  const rewards=require('../lib/rewards');rewards.configure(s,{...rewards.config(s),discountCartLimit:200});
   for (const bad of [
     { code: 'x', discount: 5 }, { code: 'WHEEL-FAKE', discount: 10 },
     { code: 'GOOD', discount: 250 }, { code: 'GOOD', discount: 25, limit: 1.35 },
@@ -137,6 +138,7 @@ test('promos are normalized, time-limited by Minsk calendar day and usage capped
 
 test('wheel awards are personal, single-use, persisted and renewed at midnight Minsk', () => {
   const { state: s, body } = shop();
+  const rewards=require('../lib/rewards');rewards.configure(s,{...rewards.config(s),discountCartLimit:200});
   updateSettings(s, { wheel: { segments: [15, 15, 15, 15] } });
   assert.equal(currentSpin(s, user.id, now), null);
   const result = spin(s, user.id, now);
@@ -162,6 +164,7 @@ test('wheel awards are personal, single-use, persisted and renewed at midnight M
 
 test('checkout computes prices, totals and owner on server, retry never consumes stock or coupon twice', () => {
   const { state: s, body, product, item } = shop();
+  const rewards=require('../lib/rewards');rewards.configure(s,{...rewards.config(s),discountCartLimit:200});
   upsertPromo(s, { code: 'ONE', discount: 10, limit: 1 });
   const request = {
     ...body, code: 'one', total: 0.01, discount: 99, status: 'completed', userId: 7,

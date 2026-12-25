@@ -421,31 +421,69 @@ test('draw receipt is fixed and private audit is visible only to owner; fulfillm
  await call('51','/admin/draws/'+draw.id,null,409,'DELETE');
 });
 
-test('percentage discounts apply only to unit prices up to and including 100 BYN',()=>{
- const s=init(),buyer={id:52},rules=r.config(s);
- r.configure(s,{...rules,weekly:{enabled:true,prizes:[{kind:'discount',amount:20,weight:90},{kind:'none',amount:0,weight:10}]}});
- const coupon=r.spin(s,'52','weekly','limit-100-test',start,()=>0);
- const max=upsertProduct(s,{name:'Ровно 100',category:'tech',price:100,stock:10});
- const below=upsertProduct(s,{name:'99.99',category:'tech',price:99.99,stock:10});
- const over=upsertProduct(s,{name:'100.01',category:'tech',price:100.01,stock:10});
- const expensive=upsertProduct(s,{name:'200',category:'tech',price:200,stock:10});
- const sample=upsertProduct(s,{name:'Парфюм',category:'perfume',price:200,samplePrice:99,stock:10});
- const request={requestId:'limit-100-order',delivery:'pickup',payment:'cash',code:coupon.code};
- assert.equal(r.config(s).discountItemLimit,100);
- assert.throws(()=>checkout(s,{...request,items:[{id:over.id}]},buyer,start),{status:409});
- assert.ok(r.coupon(s,'52',coupon.code,start));assert.equal(s.products.find(p=>p.id===over.id).stock,10);
- const rows=[{id:max.id,qty:2},{id:below.id},{id:over.id},{id:expensive.id},{id:sample.id,sample:true}];
- // Eligible = 398.99 BYN; expensive = 300.01 BYN; total = 699 BYN.
- const order=checkout(s,{...request,items:rows,expectedTotal:619.2},buyer,start).order;
- assert.equal(order.total,619.2);
- assert.equal(order.discountAmount,79.8);
- assert.equal(checkout(s,{...request,items:rows},buyer,start).order.total,619.2);
- assert.equal(r.coupon(s,'52',coupon.code,start),null);
- // Manually created percent promocodes follow the same product-price policy.
+test('cart limit applies inclusively to all goods before discounts or bonuses; rejected checkout changes nothing',async()=>{
+ const db=makeStore({init}),buyer={id:52};
  const {upsertPromo}=require('../lib/shop');
- upsertPromo(s,{code:'TEST10',discount:10});
- assert.throws(()=>checkout(s,{...request,requestId:'promo-100-expensive',code:'TEST10',items:[{id:expensive.id}]},buyer,start),{status:409});
- assert.equal(s.promos.find(p=>p.code==='TEST10').used,0);
- const fromPromo=checkout(s,{...request,requestId:'promo-100-mixed',code:'TEST10',items:[{id:max.id},{id:over.id}]},buyer,start).order;
- assert.equal(fromPromo.total,190.01);assert.equal(fromPromo.discountAmount,10);
+ const fixture=await db.transact(s=>{
+   const rules=r.config(s);r.configure(s,{...rules,weekly:{enabled:true,prizes:[{kind:'discount',amount:20,weight:90},{kind:'none',amount:0,weight:10}]}});
+   const prize=r.spin(s,'52','weekly','limit-100-test',start,()=>0);
+   s.benefits.accounts['52'].funds=2500;
+   const a=upsertProduct(s,{name:'40 BYN',category:'tech',price:40,stock:10});
+   const b=upsertProduct(s,{name:'60 BYN',category:'tech',price:60,stock:10});
+   const c=upsertProduct(s,{name:'60.01 BYN',category:'tech',price:60.01,stock:10});
+   const d=upsertProduct(s,{name:'100.01 BYN',category:'tech',price:100.01,stock:10});
+   const e=upsertProduct(s,{name:'Sample',category:'perfume',price:200,samplePrice:20,stock:10});
+   upsertPromo(s,{code:'LIMIT20',discount:20});
+   return {a:a.id,b:b.id,c:c.id,d:d.id,e:e.id,code:prize.code};
+ });
+ const {a,b,c,d,e,code}=fixture,base={delivery:'pickup',payment:'cash'};
+ const order=(requestId,items,extra={})=>db.transact(s=>checkout(s,{...base,requestId,items,...extra},buyer,start));
+ const snapshot=await db.read();
+ assert.equal(r.config(snapshot).discountCartLimit,100);
+ for(const items of [[{id:a},{id:c}],[{id:d}],[{id:a,qty:3}]]){
+   await assert.rejects(order('reject-wheel',items,{code}),{status:409});
+   await assert.rejects(order('reject-manual',items,{code:'LIMIT20'}),{status:409});
+   await assert.rejects(order('reject-bonus',items,{bonusSpent:1}),{status:409});
+ }
+ const after=await db.read();
+ assert.deepEqual(after,snapshot);
+ const exact=await order('limit-exact-01',[{id:a},{id:b}],{code,bonusSpent:10,expectedTotal:70});
+ assert.equal(exact.order.total,70);assert.equal(exact.order.discountAmount,20);assert.equal(exact.order.bonusSpent,10);
+ assert.equal((await order('limit-exact-01',[{id:a},{id:b}],{code,bonusSpent:10})).duplicate,true);
+ const sampleOrder=await order('limit-sample-01',[{id:a,qty:2},{id:e,sample:true}],{code:'LIMIT20',bonusSpent:5,expectedTotal:75});
+ assert.equal(sampleOrder.order.total,75);
+ const fullPrice=await order('limit-full-01',[{id:a},{id:c}]);
+ assert.equal(fullPrice.order.total,100.01);
+ assert.equal(r.summary(await db.read(),'52').balance,10);
+});
+
+test('owner can change cart limit; legacy rules default to 100 and existing orders and balances are preserved',async t=>{
+ const {db,call}=await startApi(t);
+ const old=await db.transact(s=>{
+   const rules=r.config(s);delete rules.discountCartLimit;rules.discountItemLimit=100;s.benefits={accounts:{},refs:{},draws:[],notices:[],rules};
+   return r.config(s);
+ });
+ assert.equal(old.discountCartLimit,100);assert.equal(old.discountItemLimit,undefined);
+ await call('52','/admin/settings',{...old,discountCartLimit:150},403);
+ for(const limit of [-1,1.001,'150',null])await call('51','/admin/settings',{...old,discountCartLimit:limit},400);
+ const saved=await call('51','/admin/settings',{...old,discountCartLimit:150.01});
+ assert.equal(saved.discountCartLimit,150.01);
+ assert.equal((await call('52','')).rules.discountCartLimit,150.01);
+ await db.transact(s=>{
+   const p=upsertProduct(s,{name:'150.01',category:'tech',price:150.01,stock:2});
+   const {upsertPromo}=require('../lib/shop');upsertPromo(s,{code:'LIMIT10',discount:10});
+   r.refer(s,s.clients[1],'ref_10001');
+   r.settle(s,sample({total:150.01}));
+   const order=checkout(s,{requestId:'higher-limit-01',items:[{id:p.id}],delivery:'pickup',code:'LIMIT10',bonusSpent:0}, {id:52},start).order;
+   assert.equal(order.total,135.01);
+   const now=r.config(s);r.configure(s,{...now,discountCartLimit:0});
+   assert.equal(r.config(s).discountCartLimit,0);
+   assert.equal(r.summary(s,'51').balance,7.5); // referral accrual remains unchanged
+   const oldBody={requestId:'higher-limit-01',items:[{id:p.id}],delivery:'pickup',code:'LIMIT10'};
+   assert.equal(checkout(s,oldBody,{id:52},start).order.total,135.01);
+   assert.throws(()=>checkout(s,{...oldBody,requestId:'new-limit-00'},{id:52},start),{status:409});
+   r.configure(s,{...now,discountCartLimit:75});
+   const {discountCartLimit,...partial}=r.config(s);r.configure(s,partial);
+   assert.equal(r.config(s).discountCartLimit,75);
+ });
 });

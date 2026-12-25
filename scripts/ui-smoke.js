@@ -240,39 +240,71 @@ function signed(id){
  await load(customer,'/?giveaways=1','.rw-prize-winner');
  assert.match(await customer.locator('.rw-prize-winner').innerText(),/Выдан ·/);
  assert.equal(await customer.locator('.rw-prize-winner [data-rw]').count(),0);
- // Percent promo: exactly 100 qualifies; 100.01 does not. Mixed cart
- // totals must match the checkout API and no coupon is spent on ineligible items.
+ // The original gross cart (all quantities) must meet the configured limit.
  const priceLimit=await db.transact(s=>{
    const {upsertProduct,upsertPromo}=require('../lib/shop');
-   const max=upsertProduct(s,{name:'Тест 100',category:'tech',price:100,stock:10});
+   const a=upsertProduct(s,{name:'Тест 40',category:'tech',price:40,stock:10});
+   const b=upsertProduct(s,{name:'Тест 60',category:'tech',price:60,stock:10});
    const over=upsertProduct(s,{name:'Тест 100.01',category:'tech',price:100.01,stock:10});
    upsertPromo(s,{code:'LIMIT20',discount:20});
-   return {max:max.id,over:over.id};
+   return {a:a.id,b:b.id,over:over.id};
  });
  const buyer112=await newPage(112);
  await load(buyer112,'/?product='+priceLimit.over,'#product button.primary');
- await buyer112.locator('#product button.primary').click();
- await buyer112.locator('#sheet [data-act="cart"]').click();
- await wait(buyer112,'#promo [name=code]');
+ await db.transact(s=>{
+   s.benefits.accounts['112']={funds:2500,credits:0,coupons:[],spins:[],history:[]};
+ });
+ const addLimitProduct=async(id)=>{
+   await load(buyer112,'/?product='+id,'#product button.primary');
+   await buyer112.locator('#product button.primary').click();
+   await buyer112.locator('#sheet [data-act="cart"]').click();
+   await wait(buyer112,'[data-act="checkout"]');
+ };
+ await addLimitProduct(priceLimit.over);
  await buyer112.locator('#promo [name=code]').fill('LIMIT20');
  await buyer112.locator('#promo button').click();
  await wait(buyer112,'[data-act="no-promo"]');
- assert.match(await buyer112.locator('#root').innerText(),/Добавьте подходящий товар или уберите промокод/);
+ assert.match(await buyer112.locator('#root').innerText(),/Уменьшите сумму корзины/);
+ assert.equal(await buyer112.locator('#bonus').count(),0);
  await buyer112.locator('[data-act="checkout"]').click();
  assert.equal(await buyer112.locator('#checkout').count(),0);
  assert.equal((await db.read()).promos.find(p=>p.code==='LIMIT20').used,0);
- await load(buyer112,'/?product='+priceLimit.max,'#product button.primary');
- await buyer112.locator('#product button.primary').click();
- await buyer112.locator('#sheet [data-act="cart"]').click();
- await wait(buyer112,'[data-act="checkout"]');
- assert.match(await buyer112.locator('.summary').innerText(),/180[,.]01/);
+ await buyer112.locator('[data-act="remove:0"]').click();
+ await addLimitProduct(priceLimit.a);
+ await addLimitProduct(priceLimit.b);
+ await wait(buyer112,'#bonus');
+ assert.match(await buyer112.locator('.summary strong').innerText(),/80 BYN/);
+ await buyer112.locator('#bonus [name=amount]').fill('10');
+ await buyer112.locator('#bonus button.primary').click();
+ assert.match(await buyer112.locator('.summary strong').innerText(),/70 BYN/);
+ await buyer112.locator('[data-act="plus:0"]').click();
+ assert.equal(await buyer112.locator('#bonus').count(),0);
+ assert.match(await buyer112.locator('.summary strong').innerText(),/140 BYN/);
+ await buyer112.locator('[data-act="minus:0"]').click();
+ assert.match(await buyer112.locator('.summary strong').innerText(),/70 BYN/);
+ // Save a different limit via the actual owner form, then verify the buyer
+ // can use the same promo and balance on a larger multi-item cart.
+ await load(admin,'/?rewardsAdmin=1','[name=discountCartLimit]');
+ assert.equal(await admin.locator('[name=discountCartLimit]').inputValue(),'100');
+ await admin.locator('[name=discountCartLimit]').fill('140');
+ await admin.locator('form[data-kind=settings] button.rw-btn').click();
+ await admin.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('Правила сохранены'));
+ assert.equal((await db.read()).benefits.rules.discountCartLimit,140);
+ await load(admin,'/?rewardsAdmin=1','[name=discountCartLimit]');
+ assert.equal(await admin.locator('[name=discountCartLimit]').inputValue(),'140');
+ await addLimitProduct(priceLimit.a);
+ assert.match(await buyer112.locator('.summary strong').innerText(),/112 BYN/);
+ await buyer112.locator('#bonus [name=amount]').fill('10');
+ await buyer112.locator('#bonus button.primary').click();
+ assert.match(await buyer112.locator('.summary strong').innerText(),/102 BYN/);
  await buyer112.locator('[data-act="checkout"]').click();
  await wait(buyer112,'#checkout');
  await buyer112.locator('#checkout input[type=checkbox][required]').check();
  await buyer112.locator('#checkout button.primary').click();
  await wait(buyer112,'#root .success');
  const mixed=(await db.read()).orders.find(o=>o.userId==='112');
- assert.equal(mixed.total,180.01);assert.equal(mixed.discountAmount,20);
+ assert.equal(mixed.total,102);assert.equal(mixed.discountAmount,28);assert.equal(mixed.bonusSpent,10);
+ assert.equal((await db.read()).benefits.accounts['112'].funds,1500);
  assert.deepEqual(errors,[]);
  console.log('UI smoke passed:',checks,'viewport/page/theme checks; China checkout/cancellation, catalog checkout, verified review, size chart, saved address, repeat-to-cart, weekly prize and multi-channel checklist, giveaway closure and prize fulfillment via UI; zero JS exceptions');
  }finally{await browser?.close();server.close();}

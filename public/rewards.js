@@ -87,7 +87,7 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
     return `<div class="rw-nav${admin?' rw-owner':''}">${tabs.map(k=>`<button type="button" data-rw="tab:${k}" aria-pressed="${tab===k}">${e(names[k])}</button>`).join('')}</div>`;
   }
   const alert=`<div role="alert" class="rw-error"></div>`;
-  function couponTerms(c){return [c.discount>0?'На товары до '+byn(data.rules.discountItemLimit??100)+' включительно':'',c.expiresAt?'Действует до '+date(c.expiresAt)+' по Минску':''].filter(Boolean).map(t=>`<small>${e(t)}</small>`).join('')}
+  function couponTerms(c){return [c.discount>0?'На корзину до '+byn(data.rules.discountCartLimit??100)+' включительно':'',c.expiresAt?'Действует до '+date(c.expiresAt)+' по Минску':''].filter(Boolean).map(t=>`<small>${e(t)}</small>`).join('')}
   function couponButton(c){return btn('coupon:'+c.code,'Применить в корзине','shopping-bag','rw-btn rw-apply')}
   function winnings(){
     if(!prize)return '';
@@ -109,13 +109,13 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
         `<p class="rw-when">${e(next)}</p>`}
       </div></div>${alert}
       <div class="rw-block"><h2>Призы и шансы</h2>${rule.prizes.map(p=>line(prizeLabel(p),fmt(p.weight)+'%')).join('')}
-      <p>Новые промокоды действуют на один заказ в течение ${data.rules.couponDays} дней. Процентная скидка действует полностью на товары стоимостью до ${byn(data.rules.discountItemLimit??100)} за единицу включительно. Полученные призы и история начислений сохраняются в разделе «Мои бонусы».</p></div>`;
+      <p>Новые промокоды действуют на один заказ в течение ${data.rules.couponDays} дней. Процентные скидки и бонусы действуют на корзину с общей стоимостью товаров до ${byn(data.rules.discountCartLimit??100)} включительно (до скидок). Полученные призы и история начислений сохраняются в разделе «Мои бонусы».</p></div>`;
   }
   function wallet(){
     if(guest)return guestNotice();
     const link=botName&&data.no?`https://t.me/${botName}?start=ref_${data.no}`:'';
     return `<div class="rw-balance"><span>Бонусный счёт</span><strong>${byn(data.balance)}</strong>
-       <p>Выберите оплату бонусами в корзине. Один бонус равен одному белорусскому рублю.</p></div>
+       <p>Выберите оплату бонусами в корзине. Один бонус равен одному белорусскому рублю. Бонусы можно списать на корзину до ${byn(data.rules.discountCartLimit??100)} включительно, до скидок.</p></div>
        <div class="rw-block"><h2>Пригласить друга</h2>
        <p>${data.referralPercent?`Получайте ${fmt(data.referralPercent)}% от суммы, которую приглашённый друг оплатит после скидок. Бонусы поступят после завершения заказа.`:'Сейчас бонусы за приглашения отключены.'} Ссылка действует для новых покупателей.</p>
        ${line('Приглашено друзей',data.referrals)}
@@ -224,7 +224,8 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
       <h1>Награды</h1><label>Бонус за покупки друзей, %<input type="number" step="0.01" min="0" max="100" name="refer" required value="${rules.referralPercent}"></label>
       <label>Сумма за попытку суперколеса, BYN<input type="number" step="0.01" min="0.01" name="threshold" required value="${rules.threshold}"></label>
       <label>Срок новых купонов, дней<input type="number" step="1" min="1" max="365" name="couponDays" required value="${rules.couponDays}"></label>
-      <p>Ограничения относятся только к новым купонам. Уже выданные призы сохраняют свои первоначальные условия, шансы не меняются.</p>
+      <label>Лимит корзины для скидок и бонусов, BYN<input type="number" step="0.01" min="0" name="discountCartLimit" required value="${rules.discountCartLimit??100}"></label>
+      <p>Общая стоимость всех товаров до скидок должна быть не выше этой суммы. Лимит действует на все новые заказы, в том числе с ранее выданными купонами. 0 отключает списание бонусов и процентные скидки. Начисления и выданные призы сохраняются. Срок новых купонов не меняет срок ранее выданных.</p>
       <p>Попытки накапливаются по оплаченной сумме завершённых покупок. Изменение порога влияет на остаток, уже начисленные попытки сохраняются.</p>
       ${['weekly','super'].map(key=>`<section class="rw-editor" data-wheel="${key}"><h2>${names[key]}</h2>
         <label class="rw-toggle"><input type="checkbox" name="enabled" ${rules[key].enabled?'checked':''}>Колесо включено</label>
@@ -273,7 +274,7 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
     await refresh?.();
   }
   function parseSettings(form,fd){
-    const rules={referralPercent:value(fd.get('refer')),threshold:value(fd.get('threshold')),couponDays:value(fd.get('couponDays'))};
+    const rules={referralPercent:value(fd.get('refer')),threshold:value(fd.get('threshold')),couponDays:value(fd.get('couponDays')),discountCartLimit:value(fd.get('discountCartLimit'))};
     for(const editor of form.querySelectorAll('.rw-editor')){
       const prizes=[...editor.querySelectorAll('.rw-prize')].map(row=>({kind:row.querySelector('select').value,
         amount:value(row.querySelector('[name=amount]').value),weight:value(row.querySelector('[name=weight]').value)}));
