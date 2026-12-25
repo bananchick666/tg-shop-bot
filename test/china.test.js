@@ -219,3 +219,64 @@ test('a prominent discount beside a second price still asks the shopper to verif
   assert.equal(r.items[0].cny,null);
   assert.equal(r.total,null);
 });
+
+test('Pinduoduo variant sheet ignores discount amount, repeated prices agree and underwear category is inferred', {timeout:30000}, async()=>{
+ const {priceCandidates,weightFor}=require('../lib/china');
+ const {productUrl}=require('../lib/price-links');
+ const link='https://mobile.yangkeduo.com/goods1.html?ps=5wbsX4vlXZ';
+ const text='大促限时 直 降 8.7 元，即将结束\n¥20.2\nColor Classification\nPSD\nRed P98 ¥20.2\nWhite P100 ¥20.2\nBlack P99 ¥20.2\nSize (5)\nS M L XL 2XL';
+ assert.equal(priceCandidates(text).cny,20.2);
+ assert.deepEqual(priceCandidates(text).discounts,[8.7]);
+ assert.equal(weightFor(link,text).kg,.15);
+ assert.equal(productUrl(link+'&tracking=secret'),link);
+ assert.equal(productUrl('https://mobile.yangkeduo.com/goods1.html?ps=abc%2Fdef'),null);
+ // Use a generated, non-customer example of a compact screen with repeated
+ // price and discount labels. The actual user-provided screenshot was tested
+ // separately and was not committed to this repository.
+ const img=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="510" height="940"><rect width="100%" height="100%" fill="white"/>'+
+  '<text x="20" y="115" font-family="Noto Sans CJK SC" font-size="35">限时直降 8.7 元</text>'+
+  '<text x="20" y="192" font-family="DejaVu Sans" font-size="66" fill="#c22">¥20.2</text>'+
+  '<text x="20" y="280" font-family="DejaVu Sans" font-size="40">PSD</text>'+
+  '<text x="20" y="390" font-family="DejaVu Sans" font-size="32">Red P98 ¥20.2</text>'+
+  '<text x="20" y="495" font-family="DejaVu Sans" font-size="32">Black P99 ¥20.2</text>'+
+  '<text x="20" y="690" font-family="DejaVu Sans" font-size="35">Size: S M L XL 2XL</text></svg>')).webp({quality:90}).toBuffer();
+ const r=await estimate([{...item,url:link}],async()=>img,.5,{fetchImpl:async()=>new Response('',{headers:{'content-type':'text/html'}})});
+ assert.equal(r.cny,20.2);assert.equal(r.kg,.15);assert.equal(r.goods,10.1);assert.equal(r.shipping,3);assert.equal(r.total,13.1);
+});
+
+test('sample prices prioritize explicit checkout price, but ambiguous choices stay manual',()=>{
+ const {priceCandidates}=require('../lib/china');
+ assert.equal(priceCandidates('原价 ¥139\n券后价 ¥89.9').cny,89.9);
+ assert.equal(priceCandidates('¥139\n¥89.9').cny,null);
+ assert.equal(priceCandidates('¥89.9\n¥89.9').cny,89.9);
+ assert.equal(priceCandidates('¥89-139').cny,null);
+ assert.equal(priceCandidates('Sold 3000').cny,null);
+});
+
+test('vision fallback is conservative and only used for unknown item type',async()=>{
+ const {chooseKind}=require('../lib/vision');
+ assert.equal(chooseKind([{className:'running shoe',probability:.94}]),'shoes');
+ assert.equal(chooseKind([{className:'perfume, essence',probability:.98}]),'perfume');
+ assert.equal(chooseKind([{className:'sweatshirt',probability:.25},{className:'sleeping bag',probability:.3}]),null);
+ const img=await sharp({create:{width:720,height:540,channels:3,background:'white'}}).png().toBuffer();
+ let called=0;
+ const r=await estimate([{...item,url:'https://example.org/item-A'}],async()=>img,.5,{classify:async()=>{called++;return 'shoes'}});
+ assert.equal(called,1);assert.equal(r.items[0].kg,1.1);assert.equal(r.items[0].weightSource,'vision');
+ const other=await estimate([{...item,url:'https://example.org/item-A',kind:'underwear'}],async()=>img,.5,{classify:async()=>{called++;return 'shoes'}});
+ assert.equal(called,1);assert.equal(other.items[0].kg,.15);
+});
+
+test('China quote calculates quantity, shipping and commission in cents with frozen terms',()=>{
+  const config={shippingPerKg:25.5,commissionPercent:10,quoteValidityDays:2};
+  const rows=[{...item,cny:'20.20',kg:'0,15',qty:'3',size:'XL',color:'чёрный',comment:'P99'},
+    {...item,cny:12.01,kg:.335,qty:2}];
+  const r=quote(rows,.5,config);
+  assert.equal(r.cny,84.62);assert.equal(r.kg,1.12);assert.equal(r.goods,42.31);
+  assert.equal(r.shipping,28.56);assert.equal(r.commission,4.23);assert.equal(r.total,75.1);
+  assert.equal(r.items[0].qty,3);assert.equal(r.items[0].size,'XL');assert.equal(r.items[0].comment,'P99');
+  for(const qty of [0,100,2.1,true,null,'abc'])assert.throws(()=>quote([{...rows[0],qty}],.5,config),{status:400});
+  for(const settings of [{shippingPerKg:-1},{commissionPercent:101},{quoteValidityDays:0},{quoteValidityDays:31},{shippingPerKg:'abc'}])
+    assert.throws(()=>quote(rows,.5,settings),{status:400});
+  const old=quote([{...item,cny:20.2,kg:.15}],.5);
+  assert.equal(old.total,13.1);assert.equal(old.shipping,3);
+});

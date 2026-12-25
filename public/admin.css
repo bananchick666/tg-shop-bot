@@ -240,3 +240,22 @@
   .adm-panel *, .adm-panel *::before { transition: none !important; animation: none !important; }
 }
 .still .adm-panel *, .still .adm-panel *::before { transition: none !important; animation: none !important; }
+.adm-variant-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.adm-variant-grid label{padding:10px;border:1px solid var(--border);border-radius:12px}
+
+.adm-review-product{display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}
+.adm-review-product img{width:54px;height:60px;object-fit:cover;border-radius:8px;flex-shrink:0}
+
+/* Owner financial dashboard */
+.adm-finance { display:grid; gap:14px; max-width:860px; margin:auto; }
+.adm-stat-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.adm-stat { align-content:start; }
+.adm-stat > strong { font-size:clamp(17px,5vw,25px); letter-spacing:-.03em; overflow-wrap:anywhere; }
+.adm-finance section > :is(details,form) { display:grid; gap:10px; padding-top:10px; border-top:1px solid var(--adm-line); }
+.adm-finance details > summary { cursor:pointer; font-weight:700; }
+.adm-finance .adm-fin-expense form { padding:10px 0 2px; }
+.adm-fin-order-links { flex-wrap:wrap; padding:10px 0; }
+.adm-fin-audit { display:grid; gap:8px; max-height:420px; overflow:auto; }
+.adm-fin-event { display:grid; gap:2px; padding:8px 0; border-bottom:1px solid var(--adm-line); }
+@media (min-width:740px) { .adm-stat-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+.adm-finance .adm-toolbar h2 small { display:block; font-size:12px; margin-top:4px; }

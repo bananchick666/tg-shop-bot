@@ -317,3 +317,59 @@ body:not(.still) .hero:after{animation:hero-float 5.4s ease-in-out infinite}
 .perks i{animation:coin-turn 5.4s cubic-bezier(.36,.03,.24,1) infinite}
 .fav.on svg,.success svg,.tabs b{animation:pop .38s cubic-bezier(.25,.68,.38,1)}
 .mark{animation:mark-spin .65s cubic-bezier(.15,.83,.3,1)}
+
+/* Payment rails and bank/network list: native radios retain keyboard and form validation. */
+.pay-methods,.pay-list{display:grid;gap:8px;min-width:0}
+.pay-methods{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pay-method.radio{position:relative;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:7px;min-width:0;padding:13px 5px 11px;text-align:center;line-height:1.3;font-size:12px;min-height:84px;overflow-wrap:anywhere}
+.pay-method-icon,.pay-option-icon,.payment-card-icon{height:36px;width:36px;flex-shrink:0;display:grid;place-items:center;border-radius:12px;background:var(--cloud);color:var(--ink)}
+.pay-method input,.pay-option input{position:absolute;width:1px;height:1px;opacity:0;margin:0;padding:0;pointer-events:none}
+.pay-method.radio:has(input:checked),.pay-option:has(input:checked){border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);background:var(--cloud)}
+.pay-method:has(input:checked) .pay-method-icon,.pay-option:has(input:checked) .pay-option-icon{background:var(--lime);color:#171717}
+.pay-method:has(input:focus-visible),.pay-option:has(input:focus-visible){outline:2px solid var(--ink);outline-offset:3px}
+.form .pay-options{border:0;min-width:0;margin:3px 0;padding:0}
+.pay-options legend{font-family:inherit;font-size:14px;letter-spacing:0;padding:3px 0 8px}
+.form .pay-list label.pay-option{position:relative;display:grid;grid-template-columns:36px minmax(0,1fr) 21px;align-items:center;gap:11px;border:1px solid var(--line);border-radius:15px;min-width:0;padding:10px 12px;cursor:pointer}
+.pay-option-name{overflow-wrap:anywhere}
+.pay-option-mark{display:grid;place-items:center;width:21px;height:21px;border-radius:50%;border:1px solid var(--line);color:transparent}
+.pay-option:has(input:checked) .pay-option-mark{background:var(--lime);border-color:var(--lime);color:#171717}
+.payment-card{margin:12px 0;padding:16px;border:1px solid var(--line);border-radius:20px;display:grid;gap:12px;min-width:0}
+.payment-card-head{display:flex;align-items:center;gap:12px;min-width:0}
+.payment-card-head h3{margin:0 0 3px;overflow-wrap:anywhere;font-size:16px}
+.payment-text{user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:12px;min-width:0;font:inherit;line-height:1.5;color:var(--ink);background:var(--cloud);border-radius:12px}
+.payment-copy.secondary{margin:8px 0 0;min-height:45px}
+.payment-details .payment-card{margin-top:0}
+.payment-card p,.payment-card small{margin:0}
+@media(max-width:350px){.pay-methods{gap:5px}.pay-method.radio{font-size:11px}}
+
+.order-progress{display:flex;list-style:none;padding:0;margin:18px 0 12px;gap:4px;font-size:10px}
+.order-progress li{flex:1;min-width:0;text-align:center;line-height:1.3;overflow-wrap:anywhere;opacity:.65}
+.order-progress li span{display:block;height:5px;border-radius:4px;background:currentColor;opacity:.25;margin-bottom:8px}
+.order-progress li.done{font-weight:600;opacity:1}.order-progress li.done span{opacity:1;background:var(--accent)}
+.order-progress li[aria-current=step]{font-weight:750}
+.order-pay-actions{display:grid;gap:8px;margin:12px 0}.order-pay-actions small{line-height:1.45}
+/* Product-first storefront, verified reviews and actual size measurements. */
+.sales-home>.special{margin-top:4px}
+.sales-home .section>small{text-align:right}
+.catalog-rating{font-size:12px!important;font-weight:650;margin-top:3px;color:var(--gray)!important}
+.product-reviews{margin:28px 0}
+.product-reviews .section{flex-wrap:wrap}
+.product-reviews .box{margin:12px 0}
+.review-card{display:grid;gap:12px;min-width:0}
+.review-card h3,.review-card p{overflow-wrap:anywhere}
+.stars{color:#997000;letter-spacing:1px}
+[data-mode=dark] .stars{color:#ffdb78}
+.review-product{display:flex;align-items:center;gap:12px;min-width:0;width:100%;padding:10px;border-radius:12px;background:var(--cloud);text-align:left}
+.review-product>img{width:54px;height:60px;border-radius:9px;object-fit:cover;flex-shrink:0}
+.review-product>span{font-size:14px;font-weight:750;flex:1;min-width:0;overflow-wrap:anywhere}
+.size-table{overflow-x:auto;max-width:100%;border:1px solid var(--line);border-radius:14px}
+.size-table table{border-collapse:collapse;min-width:max-content;width:100%;font-size:13px;text-align:left}
+.size-table th,.size-table td{padding:10px 12px;border-bottom:1px solid var(--line)}
+.size-table thead th{background:var(--cloud)}
+.size-table tbody tr:last-child>*{border-bottom:0}
+.sales-home .hero{min-height:145px;height:clamp(150px,40vw,235px)}
+.sales-home .hero-copy{padding:clamp(16px,4vw,25px)}
+.sales-home .hero-copy b{font-size:clamp(22px,5vw,36px)}
+.sales-home .hero-copy>span{margin-top:5px}
+.sales-home .hero strong{margin-top:10px;padding:8px 13px;font-size:13px}
+@media(min-width:740px){.sales-home .hero:after{background-size:auto 102%;background-position:92% center}}

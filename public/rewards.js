@@ -1,12 +1,12 @@
 const names={weekly:'Еженедельное',super:'Суперколесо',wallet:'Мои бонусы',draws:'Розыгрыши',settings:'Награды',manage:'Розыгрыши',accounts:'Счета'};
-const kinds={discount:'Скидка, %',bonus:'Бонусы, BYN',gift:'Товар до, BYN'};
+const kinds={discount:'Скидка, %',bonus:'Бонусы, BYN',gift:'Товар до, BYN',none:'Ничего (0)'};
 const fmt=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2});
 const byn=n=>fmt(n)+' BYN';
 const date=t=>new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Minsk',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(t));
 const local=t=>new Date(t+10800000).toISOString().slice(0,16);
 const value=s=>Number(String(s).trim().replace(',','.'));
-const prizeLabel=p=>p.kind==='discount'?'Скидка '+fmt(p.amount)+'%':p.kind==='bonus'?byn(p.amount)+' на счёт':'Товар до '+byn(p.amount)+' в подарок';
-const short=p=>p.kind==='discount'?fmt(p.amount)+'%':(p.kind==='bonus'?'+':'до ')+fmt(p.amount);
+const prizeLabel=p=>p.kind==='none'?'Ничего (0)':p.kind==='discount'?'Скидка '+fmt(p.amount)+'%':p.kind==='bonus'?byn(p.amount)+' на счёт':'Товар до '+byn(p.amount)+' в подарок';
+const short=p=>p.kind==='none'?'0':p.kind==='discount'?fmt(p.amount)+'%':(p.kind==='bonus'?'+':'до ')+fmt(p.amount);
 const pt=(r,angle)=>[180+r*Math.sin(angle*Math.PI/180),180-r*Math.cos(angle*Math.PI/180)];
 const arc=(r,from,to)=>`M 180 180 L ${pt(r,from).join(' ')} A ${r} ${r} 0 ${to-from>180?1:0} 1 ${pt(r,to).join(' ')} Z`;
 function sectors(prizes){
@@ -62,9 +62,11 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
   const btn=(key,text,g='',cls='rw-btn')=>`<button type="button" class="${cls}" data-rw="${e(key)}">${g?glyph(g):''}${e(text)}</button>`;
   const line=(left,right)=>`<div class="rw-line"><span>${e(left)}</span><b>${e(right)}</b></div>`;
   let data,prize=null,busy=false,editing=null,attemptId=null,profile=null,rotation=0;
+  const checks=new Map();
   const moving=()=>motion&&!document.body.classList.contains('still')&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
   const intro=`<div class="rw-loader" role="status">${glyph('gift',28)} Загружаем призы…</div>`;
   async function load(){
+    checks.clear();
     if(guest&&!admin&&publicRules){
       data={rules:publicRules,credits:0,balance:0,threshold:publicRules.threshold,referralPercent:publicRules.referralPercent,freeReady:true,coupons:[],draws:[],history:[]};
     }else data=await api('/api/rewards'+(admin?'/admin':''));
@@ -85,28 +87,29 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
     return `<div class="rw-nav${admin?' rw-owner':''}">${tabs.map(k=>`<button type="button" data-rw="tab:${k}" aria-pressed="${tab===k}">${e(names[k])}</button>`).join('')}</div>`;
   }
   const alert=`<div role="alert" class="rw-error"></div>`;
+  function couponTerms(c){return [c.maxDiscount!=null?'Максимальная скидка '+byn(c.maxDiscount):'',c.expiresAt?'Действует до '+date(c.expiresAt)+' по Минску':''].filter(Boolean).map(t=>`<small>${e(t)}</small>`).join('')}
   function couponButton(c){return btn('coupon:'+c.code,'Применить в корзине','shopping-bag','rw-btn rw-apply')}
   function winnings(){
     if(!prize)return '';
-    return `<div class="rw-win" role="status"><span>Ваш приз</span><strong>${e(prize.label)}</strong>
-      ${prize.code?couponButton(prize):btn('tab:wallet','Мой баланс','arrow-right','rw-btn rw-apply')}</div>`;
+    return `<div class="rw-win" role="status"><span>${prize.kind==='none'?'Результат':'Ваш приз'}</span><strong>${e(prize.label)}</strong>
+      ${prize.kind==='none'?'<p>В этот раз без приза.</p>':prize.code?couponTerms(prize)+couponButton(prize):btn('tab:wallet','Мой баланс','arrow-right','rw-btn rw-apply')}</div>`;
   }
   function wheel(){
     const rule=data.rules[tab],premium=tab==='super';
     const ready=rule.enabled&&(premium?data.credits>0:data.freeReady);
     const title=premium?'Суперколесо':'Колесо недели';
-    const help=premium?`За каждые полные ${byn(data.threshold)} в одном оплаченном и завершённом заказе вы получаете попытку.`:'Одна бесплатная попытка каждые 7 дней. Каждый сектор приносит приз.';
+    const help=premium?`За каждые ${byn(data.threshold)} накопленных оплаченных и завершённых покупок — одна попытка. Остаток сохраняется.`:'Одна бесплатная попытка каждые 7 дней.';
     const next=ready?'':premium?'Чтобы получить попытку, завершите покупку.':'Следующая попытка '+date(data.nextAt)+' по Минску';
     return `<div class="rw-feature ${premium?'rw-gold':'rw-free'}${prize?' rw-awarded':''}"><div class="rw-plate">${face(tab,rule.prizes,e,rotation)}</div>
       <div class="rw-copy"><h1>${title}</h1><p>${e(help)}</p>
-      ${premium?`<b>Попыток · ${data.credits}</b>`:''}
+      ${premium?`<b>Попыток · ${data.credits}</b><p>Накоплено к следующей попытке: ${byn(data.progress||0)} из ${byn(data.threshold)}</p><progress aria-label="Накоплено к следующей попытке" value="${Math.min(data.progress||0,data.threshold)}" max="${data.threshold}"></progress>`:''}
       <div data-rw-result>${winnings()}</div>
       ${!rule.enabled?'<p>Колесо временно отключено.</p>':guest?btn('login','Открыть в Telegram','send'):
         ready?btn('spin',premium?'Крутить суперколесо':'Крутить бесплатно','rotate-cw','rw-btn rw-spin'):
         `<p class="rw-when">${e(next)}</p>`}
       </div></div>${alert}
       <div class="rw-block"><h2>Призы и шансы</h2>${rule.prizes.map(p=>line(prizeLabel(p),fmt(p.weight)+'%')).join('')}
-      <p>Промокоды действуют на один заказ. Полученные призы и история начислений сохраняются в разделе «Мои бонусы».</p></div>`;
+      <p>Новые промокоды действуют на один заказ в течение ${data.rules.couponDays} дней. Максимальная скидка на заказ по процентному купону — ${byn(data.rules.maxDiscount)}. Полученные призы и история начислений сохраняются в разделе «Мои бонусы».</p></div>`;
   }
   function wallet(){
     if(guest)return guestNotice();
@@ -121,7 +124,7 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
        </div>${alert}
        <div class="rw-block"><h2>Мои призы</h2>
        ${data.coupons.map(c=>`<article class="rw-ticket"><strong>${e(c.label)}</strong>
-       <code>${e(c.code)}</code>${c.kind==='gift'?`<p>Добавьте в корзину товар не дороже ${byn(c.amount)}. Самый дорогой подходящий товар станет бесплатным в количестве одной штуки.</p>`:''}
+       <code>${e(c.code)}</code>${couponTerms(c)}${c.kind==='gift'?`<p>Добавьте в корзину товар не дороже ${byn(c.amount)}. Самый дорогой подходящий товар станет бесплатным в количестве одной штуки.</p>`:''}
        ${couponButton(c)}</article>`).join('')||'<p>Здесь появятся ваши личные промокоды и подарки.</p>'}</div>
        <div class="rw-block"><h2>История</h2>${data.history.map(h=>`<div class="rw-line"><span>${e(h.reason)}<small>${date(h.at)} по Минску</small></span><b>${h.amount?(h.amount>0?'+':'')+byn(h.amount):''} ${h.credits?(h.credits>0?'+':'')+h.credits+' попыт.':''}</b></div>`).join('')||'<p>Начислений и списаний пока нет.</p>'}</div>`;
   }
@@ -157,17 +160,31 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
   }
   function drawCard(g){
     const ended=g.endAt<=Date.now()||g.closedAt;
+    const channels=Array.isArray(g.channels)?g.channels:g.channel?[g.channel]:[];
+    const check=checks.get(g.id);
     const prizes=g.prizes.map(p=>`<li>${e(p)}</li>`).join('');
     const dates=date(g.endAt)+' по Минску';
-    const winners=g.winners.map(w=>`<li>${e(w.prize)} · ${w.mine?'Вы выиграли!':'Клиент №'+e(w.no)}${admin?` <a href="${w.username?'https://t.me/'+e(w.username):'tg://user?id='+e(w.userId)}">Открыть профиль</a>`:''}</li>`).join('');
+    const winners=g.winners.map((w,index)=>`<li class="rw-prize-winner"><b>${e(w.prize)}</b><span>${w.mine?'Вы выиграли!':'Клиент №'+e(w.no)}</span>${admin?`<a href="${w.username?'https://t.me/'+e(w.username):'tg://user?id='+e(w.userId)}">Открыть профиль победителя</a>`:''}
+        ${admin||w.mine?`<span class="rw-checking">${w.fulfilledAt?'Выдан · '+e(date(w.fulfilledAt))+' по Минску':'Ожидает выдачи'}</span>${admin&&!w.fulfilledAt?btn('fulfill:'+g.id+':'+index,'Отметить выдачу','circle-check','rw-sub'):w.mine&&!w.fulfilledAt?'<small>Откройте сообщение о выигрыше в Telegram и свяжитесь с магазином для получения.</small>':''}`:''}</li>`).join('');
+    const statuses={subscribed:'Подписка подтверждена',not_subscribed:'Не подписаны',unknown:'Не удалось проверить'};
+    const list=channels.map(ch=>{
+      const status=check?.channels.find(c=>c.channel===ch)?.status;
+      return `<li class="rw-channel ${status==='subscribed'?'rw-channel-ok':''}"><a href="https://t.me/${e(ch.slice(1))}" target="_blank" rel="noopener noreferrer">${e(ch)} ${glyph('arrow-up-right',15)}</a>${!admin?`<small>${status==='subscribed'?glyph('circle-check',15):''}${e(statuses[status]||'Не проверено')}</small>`:''}</li>`;
+    }).join('');
+    const audit=g.receipt?.audit;
+    const receipt=g.receipt?`<details class="rw-receipt"><summary>Как подведены итоги</summary><p>Порядок участников зафиксирован ${e(date(g.receipt.plannedAt))} по Минску. Кандидатов после проверки условий по покупкам и приглашениям: ${g.receipt.candidates}.</p><p>Проверено в этом порядке: ${g.receipt.checked??'—'}. Победители не повторяются, перед выдачей результатов бот повторно проверяет подписки.</p>
+      <small>Контрольная сумма сохранённого порядка (проверка целостности, не независимое доказательство случайности):</small><code>${e(g.receipt.hash)}</code>
+      ${admin?`<p>${g.receipt.verified?'Контрольная сумма совпадает.':'Контрольная сумма не совпадает. Проверьте данные.'}</p><ol>${(audit||[]).map(a=>`<li>Клиент №${e(a.no)} · ${a.status==='winner'?'Победитель':a.status==='conditions'?'Условия покупки/приглашения не выполнены':'Нет подписки: '+e(a.missing.join(', '))}</li>`).join('')}</ol>`:''}</details>`:'';
     return `<article class="rw-draw"><h2>${e(g.title)}</h2><p>${ended?'Итоги':'До'} ${e(dates)} · Участников ${g.count}</p>
       <h3>Призы</h3><ul>${prizes}</ul>
-      ${g.closedAt?`<h3>Итоги</h3><ul>${winners||'<li>Нет участников, выполнивших условия.</li>'}</ul>`:
+      ${g.closedAt?`<h3>Итоги</h3><p>Объявлено победителей: ${g.winners.length} из ${g.prizes.length}.</p><ol class="rw-winners">${winners||'<li>Нет участников, выполнивших условия.</li>'}</ol>${receipt}`:
         `<h3>Условия участия</h3><ul>${g.minSpend?`<li>Оплатите и завершите покупки на общую сумму от ${byn(g.minSpend)}.</li>`:''}
         ${g.minRefs?`<li>Пригласите новых покупателей по вашей ссылке · ${g.minRefs}</li>`:''}
-        ${g.channel?`<li>Подпишитесь на <a href="https://t.me/${e(g.channel.slice(1))}" target="_blank" rel="noopener">${e(g.channel)}</a> до подведения итогов.</li>`:''}
-        <li>Одна заявка с аккаунта. Победителя каждого приза случайно выберет бот.</li></ul>`}
-      ${admin?`<div class="rw-actions">${!g.count&&!ended?btn('edit:'+g.id,'Изменить','pencil','rw-sub'):''}${btn('remove:'+g.id,'Удалить','trash-2','rw-sub')}</div>`:
+        ${channels.length?`<li>Подпишитесь на все ${channels.length} канал(а) и оставайтесь подписанными до подведения итогов.<ul class="rw-channel-list">${list}</ul></li>`:''}
+        <li>Одна заявка с аккаунта. Победителя каждого приза случайно выберет бот.</li></ul>
+        ${!admin&&!ended?`<div class="rw-checklist" role="status">${check?`<p>${check.eligible?'Условия покупки и приглашения выполнены.':'Условия покупок или приглашений пока не выполнены.'}</p><small>Проверено ${e(date(check.checkedAt))} по Минску. Статус подписок может измениться.</small>`:'<small>Проверим каждую подписку отдельно. Перед выбором победителей бот проверит их снова.</small>'}${btn('check:'+g.id,'Проверить условия и подписки','refresh-cw','rw-sub')}</div>`:''}`}
+      ${!g.closedAt&&ended?'<p class="rw-checking">Приём заявок завершён. Бот проверяет условия и подписки перед объявлением победителей.</p>':''}
+      ${admin?`<div class="rw-actions">${!g.count&&!ended?btn('edit:'+g.id,'Изменить','pencil','rw-sub')+btn('remove:'+g.id,'Удалить','trash-2','rw-sub'):''}</div>`:
         g.closedAt?'':ended?btn('reload','Проверить итоги','refresh-cw','rw-sub'):g.joined?`<b class="rw-joined">${glyph('circle-check')} Вы участвуете</b>`:btn('enter:'+g.id,'Участвовать','gift')}
       </article>`;
   }
@@ -179,11 +196,11 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
       <label>Призы, каждый с новой строки<textarea name="prizes" rows="3" required maxlength="2400" placeholder="Например, сертификат на 25 BYN">${e(g.prizes?.join('\n'))}</textarea></label>
       <p>Один приз на строку, до 20 призов. Бот выберет разных победителей.</p>
       <label>Дата и время окончания по Минску<input type="datetime-local" value="${end}" name="end" required></label>
-      <h3>Что проверить</h3><p>Нулевые значения и пустой канал не ограничивают участие. После первой заявки изменить условия нельзя.</p>
+      <h3>Что проверить</h3><p>Нулевые значения и пустой список каналов не ограничивают участие. После первой заявки изменить условия нельзя.</p>
       <label>Сумма завершённых покупок, BYN<input type="number" step="0.01" min="0" name="minSpend" value="${g.minSpend||0}" required></label>
       <label>Приглашено друзей<input type="number" step="1" min="0" name="minRefs" value="${g.minRefs||0}" required></label>
-      <label>Подписка на публичный канал<input name="channel" value="${e(g.channel)}" maxlength="33" placeholder="@название_канала"></label>
-      <p>Сначала добавьте бота администратором канала. Бот проверит подписку при подаче заявки и перед выдачей приза.</p>
+      <label>Обязательная подписка на каналы<textarea name="channels" rows="4" maxlength="1000" placeholder="@shop_news&#10;https://t.me/shop_channel">${e((g.channels||[g.channel].filter(Boolean)).join('\n'))}</textarea></label>
+      <p>Каждый канал с новой строки, до 10 публичных каналов. Сначала добавьте бота администратором в каждый канал. Бот проверит все подписки при участии и перед определением победителя.</p>
       ${alert}<button class="rw-btn">${g.id?'Сохранить изменения':'Опубликовать розыгрыш'}</button>${btn('return','Назад','','rw-sub')}</form>`;
   }
   function drawPage(){
@@ -196,7 +213,7 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
   function prizeRow(p){
     return `<div class="rw-prize">
       <label>Вид приза<select name="kind">${Object.entries(kinds).map(([v,t])=>`<option value="${v}" ${p.kind===v?'selected':''}>${t}</option>`).join('')}</select></label>
-      <label>Размер<input type="number" name="amount" inputmode="decimal" step="0.01" min="0.01" required value="${e(p.amount)}"></label>
+      <label>Размер<input type="number" name="amount" inputmode="decimal" step="0.01" min="${p.kind==='none'?0:0.01}" ${p.kind==='none'?'readonly':''} required value="${e(p.amount)}"></label>
       <label>Шанс, %<input type="number" name="weight" inputmode="numeric" min="1" max="99" required value="${e(p.weight)}"></label>
       <button type="button" class="rw-x" data-rw="drop" aria-label="Удалить приз">${glyph('trash-2')}</button>
       </div>`;
@@ -204,14 +221,17 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
   function settings(){
     const {rules}=data;
     return `<form data-kind="settings" class="rw-form">
-      <h1>Награды</h1><label>Бонус за покупки друзей, %<input type="number" step="0.01" min="0" max="100" name="refer" required value="${rules.referralPercent}"></label>
+      <h1>Награды</h1>${data.exposure?`<section class="rw-block rw-risk"><h2>Расходы и обязательства</h2>${line('Бонусы на счетах клиентов',byn(data.exposure.balance))}${line('Максимум по активным купонам с лимитом',byn(data.exposure.knownCoupons))}${line('Старые купоны без лимита',data.exposure.uncapped)}${line('Просроченные неиспользованные купоны',data.exposure.expired)}${line('Призы по завершённым заказам',byn(data.exposure.applied))}${line('Бонусы, списанные по завершённым заказам',byn(data.exposure.bonusSpent))}${line('Незавершённые заказы: использованные награды',byn(data.exposure.pendingCoupon))}<small>Суммы — номинальные скидки и обязательства, не себестоимость. Неиспользованные купоны не считаются фактическим расходом. Старые купоны без лимита имеют неизвестный максимум.</small>${['weekly','super'].map(key=>line(names[key]+' · средний максимум за попытку',byn(data.exposure.potential[key].averageMaximum))).join('')}</section>`:''}<label>Бонус за покупки друзей, %<input type="number" step="0.01" min="0" max="100" name="refer" required value="${rules.referralPercent}"></label>
       <label>Сумма за попытку суперколеса, BYN<input type="number" step="0.01" min="0.01" name="threshold" required value="${rules.threshold}"></label>
-      <p>Начисления идут за завершённые оплаченные заказы. Новые правила действуют на будущие начисления.</p>
+      <label>Срок новых купонов, дней<input type="number" step="1" min="1" max="365" name="couponDays" required value="${rules.couponDays}"></label>
+      <label>Максимальная скидка новым процентным купоном, BYN<input type="number" step="0.01" min="0.01" max="1000000" name="maxDiscount" required value="${rules.maxDiscount}"></label>
+      <p>Ограничения относятся только к новым купонам. Уже выданные призы сохраняют свои первоначальные условия, шансы не меняются.</p>
+      <p>Попытки накапливаются по оплаченной сумме завершённых покупок. Изменение порога влияет на остаток, уже начисленные попытки сохраняются.</p>
       ${['weekly','super'].map(key=>`<section class="rw-editor" data-wheel="${key}"><h2>${names[key]}</h2>
         <label class="rw-toggle"><input type="checkbox" name="enabled" ${rules[key].enabled?'checked':''}>Колесо включено</label>
         <div class="rw-prizes">${rules[key].prizes.map(prizeRow).join('')}</div>
         <output></output>${btn('add-prize','Добавить приз','plus','rw-sub')}</section>`).join('')}
-      <p>Укажите от 2 до 16 призов для каждого колеса. Общий шанс должен составлять 100%. Для скидок выберите целое число процентов.</p>
+      <p>Укажите от 2 до 16 призов для каждого колеса. Общий шанс должен составлять 100%. Для скидок выберите целое число процентов. Приз «Ничего (0)» не начисляет бонус и не выдаёт промокод.</p>
       ${alert}<button class="rw-btn">Сохранить правила</button></form>`;
   }
   function odds(){
@@ -249,12 +269,12 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
     data=next;prize=result;rotation=angle%360;render();
     if(moving()&&el('.rw-win')){
       el('.rw-win').animate?.([{opacity:0.6,transform:'translateY(12px)'},{opacity:1,transform:'translateY(0px)'}],{duration:320,easing:'ease-out'});
-      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.(result.kind==='none'?'warning':'success');
     }
     await refresh?.();
   }
   function parseSettings(form,fd){
-    const rules={referralPercent:value(fd.get('refer')),threshold:value(fd.get('threshold'))};
+    const rules={referralPercent:value(fd.get('refer')),threshold:value(fd.get('threshold')),couponDays:value(fd.get('couponDays')),maxDiscount:value(fd.get('maxDiscount'))};
     for(const editor of form.querySelectorAll('.rw-editor')){
       const prizes=[...editor.querySelectorAll('.rw-prize')].map(row=>({kind:row.querySelector('select').value,
         amount:value(row.querySelector('[name=amount]').value),weight:value(row.querySelector('[name=weight]').value)}));
@@ -282,20 +302,29 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
       const body=rules?parseSettings(form,fd):{
         id:editing?.id,title:fd.get('title'),prizes:fd.get('prizes').split('\n').map(s=>s.trim()).filter(Boolean),
         endAt:Date.parse(fd.get('end')+':00+03:00'),minSpend:value(fd.get('minSpend')),
-        minRefs:value(fd.get('minRefs')),channel:fd.get('channel').trim()};
+        minRefs:value(fd.get('minRefs')),channels:fd.get('channels').split(/[\n,;]+/).map(v=>v.trim()).filter(Boolean)};
       await api('/api/rewards/admin/'+(rules?'settings':'draws'),body);
       editing=null;await load();render();toast(rules?'Правила сохранены':'Розыгрыш сохранён');await refresh?.();
     });
   });
   panel.addEventListener('input',odds);
+  panel.addEventListener('change',event=>{
+    if(event.target.name!=='kind')return;
+    const field=event.target.closest('.rw-prize')?.querySelector('[name=amount]');
+    if(!field)return;
+    const none=event.target.value==='none';
+    field.readOnly=none;field.min=none?'0':'0.01';
+    if(none)field.value='0';
+    else if(Number(field.value)<=0)field.value='1';
+  });
   panel.addEventListener('click',event=>{
     const control=event.target.closest('button[data-rw]');if(!control||busy)return;
     event.preventDefault();event.stopPropagation();
-    const [action,id]=control.dataset.rw.split(':');
+    const [action,id,index]=control.dataset.rw.split(':');
     run(async()=>{
       if(action==='tab'){
         if(!tabs.includes(id)||id===tab)return;
-        tab=id;prize=null;attemptId=null;editing=null;profile=null;rotation=0;render();return;
+        tab=id;prize=null;attemptId=null;editing=null;profile=null;rotation=0;checks.clear();render();return;
       }
       if(action==='spin')return spin();
       if(action==='coupon'){
@@ -311,7 +340,9 @@ export async function mountRewards(root,{api,toast,esc,icon,refresh,back,tab='we
         return;
       }
       if(action==='reload'){await load();render();return}
-      if(action==='enter'){data=await api('/api/rewards/draws/'+id+'/enter',{});render();toast('Заявка на участие принята');return}
+      if(action==='check'){const result=await api('/api/rewards/draws/'+id+'/check',{});checks.set(id,result);render();return}
+      if(action==='enter'){try{data=await api('/api/rewards/draws/'+id+'/enter',{})}catch(err){checks.delete(id);render();throw err}checks.delete(id);render();toast('Заявка на участие принята');return}
+      if(action==='fulfill'){if(!window.confirm('Подтвердить, что приз уже выдан победителю?'))return;await api('/api/rewards/admin/draws/'+id+'/winners/'+index+'/fulfill',{});await load();render();toast('Выдача приза отмечена');return}
       if(action==='create'){editing={};render();return}
       if(action==='lookup'){profile=null;render();return}
       if(action==='edit'){editing=data.draws.find(g=>g.id===id);render();return}

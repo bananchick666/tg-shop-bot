@@ -80,13 +80,14 @@ function toast(msg){
  clearTimeout(timer);timer=setTimeout(()=>el.classList.remove('show'),3500);
 }
 function haptic(type='light'){if(tg?.initData&&tg.isVersionAtLeast?.('6.1')&&motion)tg.HapticFeedback?.impactOccurred(type)}
-async function api(path,body,method=body?'POST':'GET'){
+async function api(path,body,method=body?'POST':'GET',format='json'){
  if(body instanceof Blob)body=await resizeImage(body);
  const headers={'X-Telegram-Init-Data':tg?.initData||''};
  if(body&&!(body instanceof Blob)){headers['Content-Type']='application/json';body=JSON.stringify(body)}
  let response;
  try{response=await fetch(path,{method,headers,body,signal:AbortSignal.timeout(90000)})}
  catch{throw Error('Нет связи с магазином. Проверьте интернет и повторите попытку.')}
+ if(response.ok&&format==='blob')return response.blob();
  const data=await response.json().catch(()=>({error:'Сервер ещё просыпается. Повторите через минуту.'}));
  if(!response.ok||data.error){
    const err=Error(data.error||'Не удалось выполнить запрос');
@@ -137,23 +138,26 @@ const special=()=>`<div class="special"><button data-act="china"><span class="sp
 <button data-act="preorders"><span class="special-art">${icon('clock-3',29)}</span><span>Предзаказ<small>Товары под заказ</small></span>${icon('arrow-up-right',20)}</button></div>`;
 function home(){
  const r=s.rewards;
- return `${r.weeklyEnabled?`<button class="hero" data-act="${r.freeReady?'wheel':'wallet'}">
+ const popular=s.products.filter(p=>p.salesCount>0).sort((a,b)=>b.salesCount-a.salesCount).slice(0,4);
+ return `<div class="sales-home">
+ ${special()}
+ ${s.products.length?`<div class="section"><h1>Новинки</h1>${btn('catalog','Смотреть все','link')}</div>${grid(s.products.slice(0,4))}`:''}
+ <div class="section"><h2>Категории</h2>${btn('catalog','Все товары '+icon('arrow-right',16),'link')}</div>
+ <div class="categories">${Object.entries(categories).map(([id,name])=>`<button class="cat" data-act="cat:${id}"><img src="/assets/${id}.webp" width="554" height="554" alt=""><span>${name}</span><i>${icon('arrow-up-right',17)}</i></button>`).join('')}</div>
+ ${popular.length?`<div class="section"><h2>Популярное</h2><small>По завершённым покупкам</small></div>${grid(popular,true)}`:''}
+ <div class="section"><h2>Бонусы и призы</h2></div>
+ ${r.weeklyEnabled?`<button class="hero" data-act="${r.freeReady?'wheel':'wallet'}">
  <span class="hero-copy"><b>Колесо<br>фортуны</b><span>${r.freeReady?'Бесплатно раз в неделю':'Следующая попытка '+date(r.nextAt)}</span>
  <strong>${r.freeReady?'Крутить':'Мои призы'} ${icon('arrow-up-right',19)}</strong></span></button>`:''}
  <div class="perks">${r.superEnabled?`<button class="gold" data-act="super"><i>${icon('sparkle',16)}</i><span>Суперколесо<small>${r.credits?'Попыток · '+r.credits:'За каждые '+byn(r.threshold)}</small></span>${icon('arrow-up-right',17)}</button>`:''}
  <button data-act="draws">${icon('gift',24)}<span>Розыгрыши<small>Призы и условия</small></span>${icon('arrow-up-right',17)}</button></div>
-
-<div class="section"><h1>Категории</h1>${btn('catalog','Все товары '+icon('arrow-right',16),'link')}</div>
- <div class="categories">${Object.entries(categories).map(([id,name])=>`<button class="cat" data-act="cat:${id}"><img src="/assets/${id}.webp" width="554" height="554" alt=""><span>${name}</span><i>${icon('arrow-up-right',17)}</i></button>`).join('')}</div>
- ${special()}
- ${s.products.length?`<div class="section"><h2>Новинки</h2>${btn('catalog','Смотреть все','link')}</div>${grid(s.products.slice(0,4))}`:''}
  <div class="rows">${row('reviews','star','Отзывы',s.reviews.length?'Опубликовано отзывов · '+s.reviews.length:'Покупки глазами клиентов')}${row('support','truck','Доставка и оплата','Гомель и вся Беларусь')}</div>
- <footer>${btn('privacy','Конфиденциальность и cookie','link')}</footer>`;
+ <footer>${btn('privacy','Конфиденциальность и cookie','link')}</footer></div>`;
 }
-function grid(list){
+function grid(list,popular=false){
  return `<div class="products">${list.map(p=>`<article class="product">
  <button data-act="product:${p.id}"><div><img loading="lazy" src="${esc(p.images[0]||'/assets/'+p.category+'.webp')}" alt="">${p.stock===0?`<small>${p.preorder?'Предзаказ':'Нет в наличии'}</small>`:''}</div>
- <strong>${money(p.price)}</strong><span>${esc(p.brand&&!p.name.toLowerCase().includes(p.brand.toLowerCase())?p.brand+' · '+p.name:p.name)}</span></button>
+ <strong>${money(p.price)}</strong><span>${esc(p.brand&&!p.name.toLowerCase().includes(p.brand.toLowerCase())?p.brand+' · '+p.name:p.name)}</span>${p.reviewCount?`<span class="catalog-rating">★ ${num(p.rating)} · ${p.reviewCount}</span>`:''}${popular?`<span class="catalog-rating">Куплено: ${p.salesCount} шт.</span>`:''}</button>
  ${ib('fav:'+p.id,'В избранное','heart','round fav '+(favorites.includes(p.id)?'on':''))}</article>`).join('')}</div>`;
 }
 function matching(){
@@ -171,7 +175,7 @@ function matching(){
 const options=(obj,active)=>Object.entries(obj).map(([k,v])=>`<option value="${esc(k)}" ${k===active?'selected':''}>${esc(v)}</option>`).join('');
 function catalog(){
  const v=here();
- if(v.page==='favorites')return '<h1>Избранное</h1>'+matching();
+ if(v.page==='favorites'){const hidden=favorites.filter(id=>!find(id)).length;return '<h1>Избранное</h1>'+matching()+(hidden?'<div class="box"><p>Сейчас недоступно товаров из избранного: '+hidden+'. Они сохранены на случай поступления.</p>'+btn('clear-hidden-favorites','Убрать недоступные','secondary')+'</div>':'');}
  const pills=(obj,key)=>`<div class="scroll">${Object.entries(obj).map(([k,name])=>btn('filter-'+key+':'+k,esc(name),'pill '+((v[key]||'')===k?'active':''))).join('')}</div>`;
  return `<h1>${v.page==='preorders'?'Предзаказ':v.page==='search'?'Поиск':categories[v.cat]||'Каталог'}</h1>
  <div class="searchline"><label>${icon('search',20)}<input type="search" id="search" aria-label="Поиск товаров" placeholder="Поиск по каталогу" value="${esc(v.q)}"></label>${ib('filters','Фильтры','sliders-horizontal','round '+(v.brand||v.size||v.min||v.max||v.sort?'lit':''))}</div>
@@ -188,16 +192,28 @@ function filters(){
  <label>Бренд<select name="brand">${choices('brand',list.map(p=>p.brand))}</select></label>
  <button class="primary">Показать товары</button>${btn('reset','Сбросить всё','link')}</form>`);
 }
+const variantStock=(p,size='',color='')=>Array.isArray(p.variantStock)?(p.variantStock.find(v=>v.size===size&&v.color===color)?.stock??0):p.stock;
+function variantLabel(p,n){return n===0?p.preorder?'Предзаказ':'Нет в наличии':n==null?'В наличии':'В наличии · '+n;}
+function refreshVariant(form,p){
+ if(!form||!p)return;
+ const fd=Object.fromEntries(new FormData(form)),n=variantStock(p,fd.size||'',fd.color||'');
+ const button=form.querySelector('button.primary');
+ form.querySelector('#variant-availability').textContent=variantLabel(p,n);
+ button.disabled=n===0&&!p.preorder;
+ button.lastChild.textContent=n===0&&p.preorder?' В корзину для предзаказа':' В корзину';
+}
 function detail(){
  const p=find(here().id);
  if(!p)return empty('package','Товар недоступен','Возможно, он уже продан.');
+ const reviewsForProduct=s.reviews.filter(r=>r.productId===p.id);
  const choices=(key,title,list)=>!list.length?'':`<fieldset><legend>${title}</legend>${list.map((x,i)=>`<label class="choice"><input type="radio" name="${key}" required value="${esc(x)}" ${i?'':'checked'}><span>${esc(x)}</span></label>`).join('')}</fieldset>`;
  return `<div class="detail"><div><div class="gallery">${(p.images.length?p.images:['/assets/'+p.category+'.webp']).map((img,i)=>`<img loading="${i?'lazy':'eager'}" src="${esc(img)}" alt="${esc(p.name)}">`).join('')}</div>${p.images.length>1?'<p class="hint">Листайте фото вбок · '+p.images.length+'</p>':''}</div>
  <form id="product" class="form"><div class="section"><h1>${esc(p.name)}</h1>${ib('fav:'+p.id,'В избранное','heart','round fav '+(favorites.includes(p.id)?'on':''))}</div>
- <span>${p.brand?esc(p.brand)+' · ':''}${p.stock===0?p.preorder?'Предзаказ':'Нет в наличии':p.stock==null?'В наличии':'В наличии · '+p.stock}</span>
+ <span>${p.brand?esc(p.brand)+' · ':''}<span id="variant-availability">${variantLabel(p,variantStock(p,p.sizes[0]||'',p.colors[0]||''))}</span></span>
  <strong class="price" id="detailprice">${allPrices(p.price)}</strong><p class="preserve">${esc(p.description)}</p>
- ${p.samplePrice?choices('format','Формат',['Флакон','Отливант']):''}${choices('size','Размер',p.sizes)}${choices('color',p.category==='perfume'?'Аромат':'Цвет',p.colors)}
- <button class="primary" ${p.stock===0&&!p.preorder?'disabled':''}>${icon('shopping-bag',19)} ${p.stock===0&&p.preorder?'В корзину для предзаказа':'В корзину'}</button>${btn('share','Поделиться товаром','secondary','share-2')}</form></div>`;
+ ${p.samplePrice?choices('format','Формат',['Флакон','Отливант']):''}${choices('size','Размер',p.sizes)}${p.sizeChart?.length?btn('size-chart','Таблица размеров','secondary') : ''}${choices('color',p.category==='perfume'?'Аромат':'Цвет',p.colors)}
+ <button class="primary" ${variantStock(p,p.sizes[0]||'',p.colors[0]||'')===0&&!p.preorder?'disabled':''}>${icon('shopping-bag',19)} ${variantStock(p,p.sizes[0]||'',p.colors[0]||'')===0&&p.preorder?'В корзину для предзаказа':'В корзину'}</button>${btn('share','Поделиться товаром','secondary','share-2')}</form></div>
+ <section class="product-reviews"><div class="section"><h2>Отзывы о товаре</h2>${p.reviewCount?`<strong>★ ${num(p.rating)} · ${p.reviewCount}</strong>`:''}</div>${reviewsForProduct.map(r=>reviewCard(r,false)).join('')||'<p class="hint">Пока нет отзывов. После покупки вы можете оставить первый.</p>'}</section>`;
 }
 function allPrices(price){return `${byn(price)}<small>≈ ${num(price/s.rates.USD)} USD · ${num(price*s.rates.RUB)} RUB</small>`}
 
@@ -209,13 +225,14 @@ function persist(){
 }
 function fixCart(){
  cart=cart.filter(v=>find(v.id));
- favorites=favorites.filter(id=>find(id));
+ // Keep favorite IDs even when a product is temporarily sold out.
 }
 function changeQty(i,delta){
  const item=cart[i],p=find(item.id);
  if(delta>0){
    if(item.qty>=99)throw Error('До 99 штук в одной позиции');
-   if(p.stock!=null&&!(p.stock===0&&p.preorder)&&cart.filter(x=>x.id===p.id).reduce((n,x)=>n+x.qty,0)>=p.stock)throw Error('Больше нет в наличии');
+   const stock=variantStock(p,item.size,item.color);
+   if(stock!=null&&!(stock===0&&p.preorder)&&cart.filter(x=>x.id===p.id&&(!p.variantStock||x.size===item.size&&x.color===item.color)).reduce((n,x)=>n+x.qty,0)>=stock)throw Error('Больше нет выбранного варианта в наличии');
  }
  item.qty+=delta;
  if(item.qty<=0)cart.splice(i,1);
@@ -240,7 +257,8 @@ function gift(){
  if(promo?.kind!=='gift')return 0;
  return Math.max(0,...cart.map(v=>cents(v.sample?find(v.id).samplePrice:find(v.id).price)).filter(v=>v<=cents(promo.amount)));
 }
-const due=()=>Math.round(subtotal()*(100-(promo?.discount||0))/100)-gift();
+const discountCents=()=>{const sum=subtotal(),nominal=sum-Math.round(sum*(100-(promo?.discount||0))/100);return promo?.maxDiscount!=null?Math.min(nominal,cents(promo.maxDiscount)):nominal};
+const due=()=>subtotal()-discountCents()-gift();
 const bonusCap=()=>Math.min(due(),cents(s.rewards.balance));
 const spent=()=>Math.min(bonusCap(),cents(bonus))/100;
 const total=()=>(due()-cents(spent()))/100;
@@ -248,24 +266,37 @@ function summary(){return `<div class="summary"><span>Товары <b>${byn(subt
 function extras(){
  return `${s.rewards.coupons.length?row('wallet','gift','Мои промокоды и подарки','Доступно · '+s.rewards.coupons.length):''}
  ${bonusCap()?`<form class="bonus form" id="bonus"><label>Списать бонусы · до ${byn(bonusCap()/100)}<input name="amount" type="number" step="0.01" min="0" max="${bonusCap()/100}" inputmode="decimal" value="${spent()}"></label><div class="pair">${btn('max-bonus','Списать все','secondary')}<button class="primary">Применить</button></div></form>`:''}
+ ${promo?.maxDiscount!=null?`<p>Максимальная скидка по купону ${byn(promo.maxDiscount)}.</p>`:''}
  ${promo?.kind==='gift'&&!gift()?`<p>Для подарка нужен товар до ${byn(promo.amount)}. Добавьте его или уберите купон.</p>`:''}`;
+}
+function payGlyph(key,size=21){
+ if(key==='cash')return icon('banknote',size);
+ const paths=key==='crypto'?'<path d="M12 2.5 21 8v8l-9 5.5L3 16V8l9-5.5Z"/><path d="m3 8 9 5.5L21 8M12 13.5v8"/>':'<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M3 9.5h18M6 14.5h4"/>';
+ return `<svg width="${size}" height="${size}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 }
 function paySelect(key,selected=''){
  if(key==='cash')return '<small>Согласуйте время и место расчёта при получении.</small>';
- const rows=s.paymentOptions[key]||[];
+ const rows=s.paymentOptions?.[key]||[];
  const label=key==='card'?'Банк или ЕРИП':'Валюта и сеть';
- return rows.length?`<label>${label}<select name="paymentOption" required>${options({'':'Выберите вариант',...Object.fromEntries(rows.map(x=>[x.id,x.label]))},selected)}</select></label>`:`<small>${label} пока не указаны. Менеджер согласует реквизиты с вами в Telegram.</small>`;
+ return rows.length?`<fieldset class="pay-options"><legend>${label}</legend><div class="pay-list">${rows.map(x=>`<label class="pay-option"><input type="radio" name="paymentOption" value="${esc(x.id)}" ${selected===x.id?'checked':''} required><span class="pay-option-icon">${payGlyph(key,19)}</span><span class="pay-option-name">${esc(x.label)}</span><span class="pay-option-mark" aria-hidden="true">${icon('check',15)}</span></label>`).join('')}</div></fieldset>`:`<small>${label} пока не указаны. Менеджер согласует реквизиты с вами в Telegram.</small>`;
 }
 function payFields(rec={}){
  const chosen=rec.payment||'cash';
- return `<fieldset class="pay form"><legend>Как оплатить</legend>${Object.entries(payments).map(([v,n])=>`<label class="radio"><input type="radio" name="payment" value="${v}" ${chosen===v?'checked':''}>${n}</label>`).join('')}
+ return `<fieldset class="pay form"><legend>Как оплатить</legend><div class="pay-methods">${Object.entries(payments).map(([v,n])=>`<label class="radio pay-method"><input type="radio" name="payment" value="${v}" ${chosen===v?'checked':''}><span class="pay-method-icon">${payGlyph(v)}</span><span>${n}</span></label>`).join('')}</div>
  <div class="pay-select">${paySelect(chosen,rec.paymentOption)}</div>
  <small>Дождитесь подтверждения суммы. Не присылайте данные своей карты, CVV или коды из SMS.</small></fieldset>`;
 }
 function payName(rec){return esc([payments[rec.payment],rec.paymentLabel].filter(Boolean).join(' · '))}
+function paymentCard(rec,details=rec.paymentDetails){
+ const value=typeof details==='string'?details:'';
+ return `<div class="payment-card"><div class="payment-card-head"><span class="payment-card-icon">${payGlyph(rec.payment)}</span><div><h3>${payName(rec)}</h3><small>Реквизиты для оплаты</small></div></div>
+ ${value.trim()?`<div class="payment-value"><pre class="payment-text">${esc(value)}</pre>${btn('copy-payment','Копировать реквизиты','secondary payment-copy','copy')}</div>`:'<p>Менеджер пришлёт реквизиты в Telegram.</p>'}
+ <small>Платите только после подтверждения суммы менеджером.</small></div>`;
+}
+function canShowPayment(rec){return !!rec.payment&&rec.payment!=='cash'&&!rec.paid&&!rec.paymentClaimAt&&!rec.cancelRequested&&!['cancelled','completed'].includes(rec.status)&&rec.total!==0}
 function paymentInfo(rec){
- if(!rec.payment||rec.payment==='cash'||rec.paid||rec.status==='cancelled'||rec.total===0)return '';
- return `<details><summary>Реквизиты ${icon('chevron-down',18)}</summary><p class="preserve">${esc(rec.paymentDetails||'Менеджер пришлёт реквизиты в Telegram.')}</p><small>Платите только после подтверждения суммы менеджером.</small></details>`;
+ if(!canShowPayment(rec))return '';
+ return `<details class="payment-details"><summary>Реквизиты ${icon('chevron-down',18)}</summary>${paymentCard(rec)}</details>`;
 }
 
 function cartPage(){
@@ -274,7 +305,7 @@ function cartPage(){
  return `<h1>Корзина</h1><div class="basket"><div>${cart.map((v,i)=>{
    const p=find(v.id);return `<article class="basket-item">
     <button data-act="product:${p.id}"><img width="100" height="112" src="${esc(p.images[0]||'/assets/'+p.category+'.webp')}" alt="${esc(p.name)}"></button>
-    <div><b>${esc(p.name)}</b><small>${esc([v.size,v.color,v.sample?'Отливант':'',p.stock===0?(p.preorder?'Предзаказ':'Распродано'):''].filter(Boolean).join(' · '))}</small>
+    <div><b>${esc(p.name)}</b><small>${esc([v.size,v.color,v.sample?'Отливант':'',variantStock(p,v.size,v.color)===0?(p.preorder?'Предзаказ':'Распродано'):''].filter(Boolean).join(' · '))}</small>
     <div class="stepper">${ib('minus:'+i,'Уменьшить','minus','bare')}${v.qty}${ib('plus:'+i,'Увеличить','plus','bare')}</div></div>
     <div>${ib('remove:'+i,'Убрать','trash-2','bare')}<b>${money((v.sample?p.samplePrice:p.price)*v.qty)}</b></div></article>`}).join('')}</div>
     <div class="box">${promo?row('no-promo','x',promo.kind==='gift'?'Подарок до '+byn(promo.amount):'Скидка '+promo.discount+'%','Убрать промокод'):`<form id="promo" class="inline"><input name="code" maxlength="32" aria-label="Промокод" placeholder="Промокод" required><button>Применить</button></form>`}
@@ -282,30 +313,53 @@ function cartPage(){
     ${summary()}${btn('checkout','Оформить заказ','primary','arrow-right')}<p class="hint">Стоимость доставки согласуем отдельно.</p></div></div>`;
 }
 const field=(name,label,attrs='')=>`<label>${label}<input name="${name}" ${attrs}></label>`;
+function addressFields(address={}){
+ const value=k=>' value="'+esc(address[k])+'"';
+ return `${field('lastName','Фамилия','required maxlength="80" autocomplete="family-name"'+value('lastName'))}
+ ${field('firstName','Имя','required maxlength="80" autocomplete="given-name"'+value('firstName'))}
+ ${field('middleName','Отчество, если есть','maxlength="80" autocomplete="additional-name"'+value('middleName'))}
+ ${field('phone','Телефон','type="tel" required maxlength="32" autocomplete="tel" placeholder="+375"'+value('phone'))}
+ ${field('europostAddress','Город и отделение Европочты','required maxlength="300"'+value('europostAddress'))}`;
+}
+function deliveryAddressFields(){
+ const address=s.client?.deliveryAddress;
+ return addressFields(address||{})+`<label class="radio"><input type="checkbox" name="saveAddress" ${address?'checked':''}>Сохранить данные для следующих заказов</label>`;
+}
+
 function checkoutPage(){
- const pre=cart.some(v=>find(v.id)?.stock===0);
+ const pre=cart.some(v=>variantStock(find(v.id),v.size,v.color)===0);
  return `<h1>${pre?'Предзаказ':'Оформление'}</h1>
  <form id="checkout" class="basket form"><div class="form"><h2>Как получить</h2>
  <label class="radio"><input type="radio" name="delivery" value="pickup" checked>Самовывоз в Гомеле</label>
  <label class="radio"><input type="radio" name="delivery" value="delivery">Европочта по Беларуси</label>
  <fieldset class="form" id="delivery" hidden disabled>
- ${field('lastName','Фамилия','required maxlength="80" autocomplete="family-name"')}
- ${field('firstName','Имя','required maxlength="80" autocomplete="given-name"')}
- ${field('middleName','Отчество, если есть','maxlength="80" autocomplete="additional-name"')}
- ${field('phone','Телефон','type="tel" required maxlength="32" autocomplete="tel" placeholder="+375"')}
- ${field('europostAddress','Город и отделение Европочты','required maxlength="300"')}
+ ${deliveryAddressFields()}
  </fieldset>
  ${total()>0?payFields():'<p>Заказ полностью покрыт скидкой или бонусами.</p>'}</div>
  <div class="box">${summary()}<p>Сроки и стоимость доставки согласуем в Telegram. ${pre?'В заказе есть позиции под заказ.':''}</p>
  <label class="radio"><input type="checkbox" required>Согласен на обработку данных для заказа</label>${btn('terms','Политика конфиденциальности','link')}
  <button class="primary">Отправить заказ ${icon('arrow-right',19)}</button></div></form>`;
 }
+const paymentState=o=>o.total===0?'К оплате 0 BYN':o.paid?'Оплата получена':o.paymentClaimAt?'Оплата ожидает проверки':'Оплата не подтверждена';
+const chinaProgress={pending:'Ожидает выкупа',purchased:'Выкуплен',warehouse:'На складе',transit:'В пути',arrived:'Прибыл'};
+function orderProgress(o){
+ if(o.status==='cancelled')return '<p class="order-stop">Заказ отменён</p>';
+ const steps=o.source==='china'?['Принят','Выкуплен','На складе','В пути','Прибыл','Получен']:['Принят','Подтверждён',o.delivery==='pickup'?'Готов к выдаче':'Отправлен','Получен'];
+ const stage=o.source==='china'?(o.status==='completed'?5:Math.max(0,Object.keys(chinaProgress).indexOf(o.chinaStage||'pending'))):Math.max(0,['new','confirmed','sent','completed'].indexOf(o.status));
+ return '<ol class="order-progress" aria-label="Этапы доставки">'+steps.map((label,i)=>'<li class="'+(i<=stage?'done':'')+'" '+(i===stage?'aria-current="step"':'')+'><span></span>'+label+'</li>').join('')+'</ol>';
+}
+function paymentActions(o){
+ if(o.paid||o.total<=0||o.payment==='cash'||o.cancelRequested||['completed','cancelled'].includes(o.status))return '';
+ const deadline=o.reserveUntil&&!o.paymentClaimAt?'<small>Резерв до '+esc(new Date(o.reserveUntil).toLocaleString('ru-RU',{timeZone:'Europe/Minsk'}))+' (Минск). Если вы оплатили, сообщите до истечения срока.</small>':'';
+ return '<div class="order-pay-actions">'+deadline+(o.paymentClaimAt?'<p>Оплата ожидает проверки менеджером.</p>':'')+btn('claim-payment:'+o.id,o.paymentClaimAt?(o.receiptAttached?'Заменить чек':'Прикрепить чек'):'Я оплатил',o.paymentClaimAt?'secondary':'primary','check')+'</div>';
+}
 function receipt(){
  const {order,details,notified}=here().result;
  return `<div class="narrow"><div class="success">${icon('check',36)}</div><h1>Заказ принят</h1><p>№ ${order.id} · ${byn(order.total)}</p>
  <p>Проверяйте статус в профиле. Дождитесь подтверждения магазина перед оплатой.</p>
- ${order.total>0&&order.payment!=='cash'?`<div class="box"><h2>${payName(order)}</h2><p class="preserve">${esc(details||'Менеджер пришлёт реквизиты в Telegram.')}</p></div>`:''}
- ${notified===false?'<p>Заказ сохранён, но Telegram не подтвердил доставку сообщения. Напишите нам номер заказа.</p>':''}${contact()}${btn('orders','Мои заказы')}</div>`;
+ ${order.total>0&&canShowPayment(order)?paymentCard(order,details||order.paymentDetails):''}
+ ${paymentActions(order)}
+ ${notified===false?'<p>Заказ сохранён. Уведомление ожидает доставки в Telegram. Номер заказа доступен в профиле.</p>':''}${contact()}${btn('orders','Мои заказы')}</div>`;
 }
 const faq=[
  ['Как оформить заказ?','Выберите товар, размер и цвет, добавьте его в корзину. Укажите способ получения и оплаты. Мы пришлём номер заказа в Telegram.'],
@@ -325,25 +379,42 @@ function profile(){
  return `<div class="narrow"><div class="profile"><div>${esc(c?.firstName?.[0]||'✱')}</div><span><h1>${esc(c?.firstName||'Профиль')}</h1>${c?'Клиент №'+c.no:'Откройте магазин через Telegram'}</span></div>
  ${s.isAdmin?btn('admin','Управление магазином','primary','settings-2'):''}
  <div class="rows">${row('orders','package','Мои заказы','Покупки и заявки из Китая')}${row('favorites','heart','Избранное')}${row('wallet','banknote','Мои бонусы',byn(s.rewards.balance)+' · Пригласить друга')}${row('wheel','gift','Еженедельное колесо')}${row('super','sparkle','Суперколесо','Попыток · '+s.rewards.credits)}${row('draws','ticket-percent','Розыгрыши')}${row('reviews','star','Отзывы')}</div>
- <div class="rows">${row('appearance','sun','Оформление',palettes[theme][0])}${row('currency','banknote','Валюта',currency)}${row('motion','sparkles','Анимации',motion?'Включены':'Отключены')}${row('support','headset','Поддержка')}${row('privacy','circle-help','Конфиденциальность и cookie')}</div>${contact()}</div>`;
+ <div class="rows">${c?row('address','truck','Адрес доставки',c.deliveryAddress?'Сохранён · изменить или удалить':'Сохранить для следующих заказов'):''}${row('appearance','sun','Оформление',palettes[theme][0])}${row('currency','banknote','Валюта',currency)}${row('motion','sparkles','Анимации',motion?'Включены':'Отключены')}${s.client?row('notifications','settings-2','Уведомления','Избранное и корзина'):''}${row('support','headset','Поддержка')}${row('privacy','circle-help','Конфиденциальность и cookie')}</div>${contact()}</div>`;
 }
 function orders(){
  const list=s.orders.map(o=>`<article class="box" id="${esc(o.id)}"><small>${date(o.createdAt)} · ${status[o.status]}</small><h2>${o.source==='china'?'Заказ из Китая':o.preorder?'Предзаказ':'Заказ'} ${o.id}</h2>
- ${o.items.map(i=>`<p>${esc([i.name,i.size,i.color,i.sample?'Отливант':''].filter(Boolean).join(' · '))} × ${i.qty}</p>`).join('')}
- ${o.source==='china'?'<small>Товары · '+byn(o.goods)+' · Доставка из Китая · '+byn(o.shipping)+'</small>':''}
- <b>${byn(o.total)}</b><p>${payName(o)} · ${o.total===0?'К оплате 0 BYN':o.paid?'Оплата получена':'Оплата не подтверждена'} · ${o.delivery==='pickup'?'Гомель':'Европочта'}</p>
- ${paymentInfo(o)}
+ ${o.items.map(i=>`<p>${esc([i.name,i.size,i.color,i.sample?'Отливант':'',i.comment].filter(Boolean).join(' · '))} × ${i.qty}${i.lineTotal!=null?' · '+byn(i.lineTotal):''}</p>`).join('')}
+ ${o.source==='china'?'<small>Товары · '+byn(o.goods)+' · Доставка из Китая · '+byn(o.shipping)+(o.commission?' · Комиссия магазина · '+byn(o.commission):'')+'</small>':''}
+ <b>${byn(o.total)}</b><p>${payName(o)} · ${paymentState(o)} · ${o.delivery==='pickup'?'Гомель':'Европочта'}</p>
+ ${orderProgress(o)}
+ ${o.tracking?'<p>Трек Европочты: <strong>'+esc(o.tracking)+'</strong></p>':''}
+ ${paymentInfo(o)}${paymentActions(o)}
  ${o.bonusSpent?`<small>${o.status==='cancelled'?'Возвращено':'Списано'} бонусов · ${byn(o.bonusSpent)}</small>`:''}
  ${o.cancelRequested?'<p>Запрос на отмену передан менеджеру.</p>':!['completed','cancelled'].includes(o.status)?btn('cancel:'+o.id,'Отменить заказ','link'):''}
- ${o.status==='completed'&&!o.reviewed?btn('review:'+o.id,'Оставить отзыв','secondary','star'):''}</article>`);
+ ${o.reviewItems?.some(i=>!i.reviewed)?btn('review:'+o.id,'Оставить отзыв о товаре','secondary','star'):''}
+ ${o.source!=='china'&&o.items.length?btn('repeat:'+o.id,'Повторить заказ','secondary','shopping-bag'):''}</article>`);
  return `<div class="narrow"><h1>Мои заказы</h1>${list.join('')}${s.china.length?'<h2>Из Китая</h2>'+s.china.map(estimateCard).join(''):''}${!list.length&&!s.china.length?empty('package','Пока нет заказов','Здесь будут ваши покупки, предзаказы и заявки из Китая.'):''}</div>`;
 }
+function reviewProduct(item,link=true){
+ const name=item.productName||item.name;
+ const category=item.productCategory||item.category;
+ const photo=item.productImage||item.photo||(categories[category]?'/assets/'+category+'.webp':'');
+ const id=item.productId||item.id;
+ const content=`${photo?`<img loading="lazy" src="${esc(photo)}" alt="">`:''}<span>${esc(name)}${item.productImageCurrent||item.photoCurrent?'<small>Фото из карточки товара</small>':''}</span>`;
+ return link&&find(id)?`<button class="review-product" data-act="product:${esc(id)}">${content}${icon('arrow-up-right',16)}</button>`:`<div class="review-product">${content}</div>`;
+}
+function reviewCard(r,showProduct=true){
+ return `<article class="box review-card"><small>${date(r.createdAt)} · Подтверждённая покупка</small>
+ ${showProduct?(r.productName?reviewProduct(r):'<small>Отзыв о заказе · без привязки к товару</small>'):''}
+ <h3>${esc(r.name)} · <span class="stars" aria-label="Оценка ${r.rating} из 5">${'★'.repeat(r.rating)}</span></h3><p class="preserve">${esc(r.text)}</p></article>`;
+}
 function reviews(){
- return `<div class="narrow"><h1>Отзывы</h1><p>После получения заказа можно оставить отзыв в разделе «Мои заказы».</p>
- ${s.reviews.map(r=>`<article class="box"><small>${date(r.createdAt)} · Подтверждённая покупка</small><h3>${esc(r.name)} · ${'★'.repeat(r.rating)}</h3><p class="preserve">${esc(r.text)}</p></article>`).join('')||'<h2>Пока нет отзывов</h2>'}${btn('orders','Мои заказы','secondary')}</div>`;
+ return `<div class="narrow"><h1>Отзывы</h1><p>Отзывы о конкретных товарах от покупателей, получивших заказ.</p>
+ ${s.reviews.map(r=>reviewCard(r)).join('')||'<h2>Пока нет отзывов</h2>'}${btn('orders','Мои заказы','secondary')}</div>`;
 }
 const terms=()=>`<p>Магазин ${esc(s.brand)} получает от Telegram идентификатор, имя и имя пользователя. Они нужны для доступа, номера клиента, сохранения корзины, избранного, скидок и связи с вами.</p>
-<p>Для доставки мы также сохраняем указанные вами ФИО, телефон и отделение Европочты. Для заявок из Китая обрабатываем ссылки и фотографии на сервере. Чтобы определить цену, сервер может запросить публичную страницу товара. Загружайте только фото товара без посторонних личных данных. После проверки отзыва публикуются имя, оценка и текст.</p>
+<p>Для проверки оплаты можно приложить изображение чека, которое доступно только вам и владельцу. Для доставки мы также сохраняем указанные вами ФИО, телефон и отделение Европочты. Для заявок из Китая обрабатываем ссылки и фотографии на сервере. Чтобы определить цену, сервер может запросить публичную страницу товара. Загружайте только фото товара без посторонних личных данных. При желании вы можете сохранить адрес доставки отдельно и удалить его из профиля. После проверки отзыва публикуются имя, оценка, текст, название и фото товара каталога из покупки.</p>
+<p>Добровольные уведомления о наличии, цене и корзине можно включить и отключить в профиле. Уведомления о заказах отправляются для их выполнения.</p>
 <p>Для бонусной программы храним связь номеров пригласившего и приглашённого клиентов и операции со счётом. В розыгрыше проверяем условия, в том числе подписку, если она нужна. Публичный результат содержит номер клиента и приз.</p>
 <p>Заказы и обращения получает владелец через Telegram. Для исполнения заказа данные о доставке могут передаваться перевозчику. Сервер работает на Render, данные хранятся в зашифрованном виде в Supabase, регион Франкфурт, Германия. Обработка может происходить за пределами Беларуси.</p>
 <p>Сведения хранятся до выполнения заказа и пока нужны для истории покупок, поддержки и исполнения обязательных требований закона. Чтобы исправить или удалить данные либо отозвать согласие, напишите владельцу. Потребуется подтвердить принадлежность аккаунта.</p>
@@ -354,33 +425,45 @@ function kindOptions(active=''){return options({'':'Определить авт�
 function chinaItem(){
  return `<fieldset class="china-item box form"><div class="section"><h2>Товар 1</h2>${ib('drop-china','Убрать товар','x')}</div>${field('url','Ссылка на товар','type="url" required maxlength="2048" placeholder="https://item.taobao.com/…"')}
  <label>Фото товара с ценой<input type="file" name="photo" accept="image/*" required><span class="uploadlabel">${icon('image-plus',20)} Выбрать фото</span></label>
- <label>Тип товара для оценки веса<select name="kind">${kindOptions()}</select></label></fieldset>`;
+ <label>Тип товара для оценки веса<select name="kind">${kindOptions()}</select></label>
+ <div class="pair">${field('qty','Количество, шт.','type="number" min="1" max="99" step="1" required value="1"')}${field('size','Размер (если есть)','maxlength="60" placeholder="Например, XL"')}</div>
+ ${field('color','Цвет (если есть)','maxlength="60" placeholder="Например, чёрный"')}
+ ${field('comment','Комментарий к позиции','maxlength="250" placeholder="Например, артикул или вариант комплектации"')}</fieldset>`;
 }
 const estimateSource={photo:'по фото',link:'по ссылке',customer:'по вашим данным'};
+const quoteExpired=r=>!!r.expiresAt&&Date.parse(r.expiresAt)<=Date.now();
+const quoteDate=d=>new Date(d).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Minsk'});
 function itemDisplay(v,i,editable){
- const correction=editable&&(v.cny==null||v.priceSource==='customer');
- return `<fieldset class="china-line form" data-index="${i}"><div>${i+1}. <a class="source" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${esc(s.kinds[v.kind]||'Товар')} ${icon('arrow-up-right',14)}</a> · ≈ ${v.kg} кг
- <small>${v.cny==null?'Цену прочитать не удалось':num(v.cny)+' CNY '+(estimateSource[v.priceSource]||'')}${v.weightSource==='default'?' · вес по умолчанию':''}</small></div>
- ${correction?field('cny','Цена в юанях','required inputmode="decimal" maxlength="10" placeholder="Например, 129,90" value="'+(v.cny??'')+'"'):''}
+ const correction=editable;
+ return `<fieldset class="china-line form" data-index="${i}"><div>${i+1}. <a class="source" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${esc(s.kinds[v.kind]||'Товар')} ${icon('arrow-up-right',14)}</a> · ${v.qty??1} шт. · ≈ ${v.kg} кг/шт.
+ <small>${v.cny==null?'Цену прочитать не удалось':num(v.cny)+' CNY/шт. '+(estimateSource[v.priceSource]||'')}${v.weightSource==='default'?' · примерный вес, уточните тип':v.weightSource==='vision'?' · вес оценён по изображению':v.weightSource==='auto'?' · вес по типу товара':''}</small></div>
+ ${correction?field('cny','Цена за 1 шт., юани','inputmode="decimal" maxlength="10" placeholder="Например, 129,90" value="'+(v.cny??'')+'" data-start="'+(v.cny??'')+'"'):''}
+ ${editable?`<div class="pair">${field('qty','Количество, шт.','type="number" min="1" max="99" step="1" required value="'+(v.qty??1)+'" data-start="'+(v.qty??1)+'"')}${field('size','Размер','maxlength="60" value="'+esc(v.size)+'" data-start="'+esc(v.size)+'"')}</div>
+ ${field('color','Цвет','maxlength="60" value="'+esc(v.color)+'" data-start="'+esc(v.color)+'"')}
+ ${field('comment','Комментарий','maxlength="250" value="'+esc(v.comment)+'" data-start="'+esc(v.comment)+'"')}`:`<small>${esc([v.size&&'Размер '+v.size,v.color,v.comment].filter(Boolean).join(' · '))}</small>`}
  ${editable&&v.weightSource!=='label'?`<label>Уточнить тип<select name="kind" data-start="${esc(v.kind)}">${kindOptions(v.kind)}</select></label>`:''}</fieldset>`;
 }
 function estimateCard(r){
  const editable=!r.orderId&&!r.paid&&['pending','estimated'].includes(r.status);
  const open=!r.orderId&&!r.paid&&['pending','estimated','confirmed'].includes(r.status);
  const rows=r.items.map((v,i)=>itemDisplay(v,i,editable)).join('');
- return `<article class="box estimate" id="${esc(r.id)}"><small>${date(r.createdAt)} · ${r.orderDeleted?'Связанный заказ удалён':r.orderId?'Заказ · '+(status[r.orderStatus]||'Оформлен'):r.status==='cancelled'?'Отменена':r.status==='pending'?'Уточняем цену':r.status==='estimated'?'Предварительный расчёт':'Расчёт подтверждён'}</small><h2>Заявка ${esc(r.id)}</h2>
- ${editable?`<form class="correction" data-id="${esc(r.id)}">${r.total==null?'<p>Укажите цену в юанях для позиций без цены или дождитесь ответа менеджера.</p>':''}${rows}${r.items.some(v=>v.weightSource!=='label'||v.cny==null||v.priceSource==='customer')?'<button class="secondary">Пересчитать заявку</button>':''}</form>`:rows}
+ const expired=open&&r.status==='confirmed'&&quoteExpired(r);
+ return `<article class="box estimate" id="${esc(r.id)}"><small>${date(r.createdAt)} · ${r.orderDeleted?'Связанный заказ удалён':r.orderId?'Заказ · '+(status[r.orderStatus]||'Оформлен'):r.status==='cancelled'?'Отменена':r.status==='pending'?'Уточняем цену':r.status==='estimated'?'Предварительный расчёт':expired?'Срок расчёта истёк':'Расчёт подтверждён'}</small><h2>Заявка ${esc(r.id)}</h2>
+ ${editable&&r.items.some(v=>v.cny==null||v.weightSource==='default')?btn('china-retry:'+r.id,'Повторить распознавание','secondary','refresh-cw'):''}
+ ${editable?`<form class="correction" data-id="${esc(r.id)}">${r.total==null?'<p>Укажите цену в юанях для позиций без цены или дождитесь ответа менеджера.</p>':''}${rows}<button class="secondary">Пересчитать заявку</button></form>`:rows}
  <div class="summary"><span>Товары<b>${r.goods==null?'Уточняются':byn(r.goods)}</b></span><span>Общий вес<b>≈ ${r.kg} кг</b></span>
- <span>Доставка<b>≈ ${byn(r.shipping)}</b></span>${r.total==null?'':'<strong>Итого ≈ '+allPrices(r.total)+'</strong>'}</div>
- <small>1 CNY = ${num(r.rate)} BYN. Доставка из Китая по 20 BYN за кг. ${r.status==='confirmed'?'Сумма подтверждена менеджером. Доставку по Беларуси согласуем отдельно.':'Вес и доставка ориентировочные.'}</small>
+ <span>Доставка<b>≈ ${byn(r.shipping)}</b></span>${r.commissionPercent>0?`<span>Комиссия магазина (${r.commissionPercent}%)<b>${r.commission==null?'Уточняется':byn(r.commission)}</b></span>`:''}${r.total==null?'':'<strong>Итого ≈ '+allPrices(r.total)+'</strong>'}</div>
+ <small>1 CNY = ${num(r.rate)} BYN. Доставка из Китая по ${num(r.shippingPerKg??20)} BYN за кг. ${r.status==='confirmed'?'Сумма подтверждена менеджером. Доставку по Беларуси согласуем отдельно.':'Вес и доставка ориентировочные.'}</small>
  <p>Оплата · ${payName(r)||'Выберите способ'}</p>
- ${open&&r.status==='confirmed'?btn('china-checkout:'+r.id,'Оформить заказ','primary','arrow-right'):''}
+ ${open&&r.status==='confirmed'&&r.expiresAt?`<p class="hint">${expired?'Срок действия истёк. Попросите менеджера обновить расчёт.':'Расчёт действителен до '+esc(quoteDate(r.expiresAt))+' (Минск).'}</p>`:''}
+ ${open&&r.status==='confirmed'&&!expired?btn('china-checkout:'+r.id,'Оформить заказ','primary','arrow-right'):''}
  ${r.orderId&&!r.orderDeleted?btn('china-linked:'+r.orderId,'Открыть заказ №'+esc(r.orderId),'secondary','shopping-bag'):''}
  ${open?btn('china-withdraw:'+r.id,'Отменить заявку','link'):''}
  ${open?`<details ${!r.payment?'open':''}><summary>${r.payment?'Изменить способ оплаты':'Выбрать способ оплаты'} ${icon('chevron-down',17)}</summary><form class="china-payment form" data-id="${esc(r.id)}">${payFields(r)}<button class="primary">Сохранить</button></form></details>`:''}</article>`;
 }
 function chinaCheckout(){
  const r=s.china.find(v=>v.id===here().id);
+ if(r&&quoteExpired(r)&&!r.orderId)return empty('clock','Срок расчёта истёк','Попросите менеджера обновить расчёт.','orders','Мои заказы');
  if(!r||r.status!=='confirmed'||r.orderId)return empty('package','Заявка уже обработана','Проверьте статус заявки в истории.','orders','Мои заказы');
  return `<div class="narrow"><h1>Заказ из Китая</h1><p>Заявка №${esc(r.id)} · ${r.items.length} позиций</p>
  <form id="china-checkout" class="form"><input type="hidden" name="quoteId" value="${esc(r.id)}"><input type="hidden" name="expectedTotal" value="${r.total}">
@@ -388,20 +471,17 @@ function chinaCheckout(){
  <label class="radio"><input type="radio" name="delivery" value="pickup" checked>Самовывоз в Гомеле</label>
  <label class="radio"><input type="radio" name="delivery" value="delivery">Европочта по Беларуси</label>
  <fieldset class="form" id="delivery" hidden disabled>
- ${field('lastName','Фамилия','required maxlength="80" autocomplete="family-name"')}
- ${field('firstName','Имя','required maxlength="80" autocomplete="given-name"')}
- ${field('middleName','Отчество, если есть','maxlength="80" autocomplete="additional-name"')}
- ${field('phone','Телефон','type="tel" required maxlength="32" autocomplete="tel" placeholder="+375"')}
- ${field('europostAddress','Город и отделение Европочты','required maxlength="300"')}
+ ${deliveryAddressFields()}
  </fieldset><p class="hint">Доставку по Беларуси согласуем отдельно.</p></div>
- ${payFields(r)}<div class="box"><div class="summary"><span>Товары<b>${byn(r.goods)}</b></span><span>Доставка из Китая<b>${byn(r.shipping)}</b></span><strong>Итого<b>${byn(r.total)}</b></strong></div>
+ ${payFields(r)}<div class="box"><div class="summary"><span>Товары<b>${byn(r.goods)}</b></span><span>Доставка из Китая<b>${byn(r.shipping)}</b></span>${r.commissionPercent>0?`<span>Комиссия магазина<b>${byn(r.commission)}</b></span>`:''}<strong>Итого<b>${byn(r.total)}</b></strong></div>
  <label class="radio"><input type="checkbox" required>Согласен на обработку данных для заказа</label>${btn('terms','Политика конфиденциальности','link')}
  <button class="primary">Подтвердить заказ ${icon('arrow-right',19)}</button></div></form></div>`;
 }
 function chinaPage(){
+ const terms=s.chinaPricing||{shippingPerKg:20,commissionPercent:0,quoteValidityDays:3};
  return `<div class="narrow"><h1>Заказать из Китая</h1>
- <p>Добавьте ссылку и фото для каждого товара. Лучше всего подойдёт скриншот с одной ценой, например ¥ 129.90.</p>
- <div class="notice">${icon('truck')}<div>1 CNY = ${num(s.rates.CNY)} BYN · 20 BYN за кг<small>Оценим вес по описанию, маркировке или типу товара. Если данных мало, примем вес за 0,5 кг. Итог согласуем индивидуально.</small></div></div>
+ <p>Добавьте ссылку и фото для каждого товара. Лучше всего подойдёт скриншот с ценой одной единицы (не итог корзины), например ¥ 129.90.</p>
+ <div class="notice">${icon('truck')}<div>1 CNY = ${num(s.rates.CNY)} BYN · ${num(terms.shippingPerKg)} BYN за кг${terms.commissionPercent>0?' · Комиссия '+terms.commissionPercent+'% от товара':''}<small>Подтверждённый расчёт действителен ${terms.quoteValidityDays} дн. Оценим вес по описанию, маркировке или типу товара. Если данных мало, примем вес за 0,5 кг. Итог согласуем индивидуально.</small></div></div>
  <form id="china" class="form"><div id="china-items">${chinaItem()}</div>${btn('more-china','Ещё товар','secondary','plus')}
  <p class="hint">Добавляйте сколько нужно позиций. Если не сможем прочитать цену по фото или ссылке, попросим ввести её вручную. Не загружайте личные данные.</p>
  ${payFields()}<button class="primary">Отправить на расчёт ${icon('arrow-right',19)}</button></form>
@@ -410,12 +490,14 @@ function chinaPage(){
 async function reviseChina(form,fd){
  const correction=form.classList.contains('correction'),id=form.dataset.id;
  const items=correction?[...form.querySelectorAll('.china-line')].flatMap(row=>{
-   const cny=row.querySelector('[name=cny]')?.value;
-   const type=row.querySelector('[name=kind]');
-   const kind=type?.value!==type?.dataset.start?type?.value:undefined;
-   return cny||kind?[{index:Number(row.dataset.index),cny,kind}]:[];
+   const edits={};
+   for(const name of ['cny','qty','size','color','comment','kind']){
+     const input=row.querySelector('[name='+name+']');
+     if(input&&input.value!==input.dataset.start&&(name!=='cny'&&name!=='kind'||input.value))edits[name]=input.value;
+   }
+   return Object.keys(edits).length?[{index:Number(row.dataset.index),...edits}]:[];
  }):[];
- if(correction&&!items.length)throw Error('Для пересчёта уточните тип товара или цену');
+ if(correction&&!items.length)throw Error('Для пересчёта измените цену, тип или характеристики товара');
  await api('/api/china/'+id+(correction?'/correct':'/payment'),correction?{items}:fd);
  await refresh();here().target=id;
  if(here().page==='estimate')here().result=s.china.find(r=>r.id===id);
@@ -460,7 +542,8 @@ async function submitChina(form){
      for(const {row,file,url} of files.slice(offset,offset+2)){
        submit.textContent='Загружаем товар '+(offset+items.length+1)+' из '+rows.length;
        if(!row.dataset.photo)row.dataset.photo=(await send('media',file)).url;
-       items.push({photo:row.dataset.photo,url,kind:row.querySelector('[name=kind]').value});
+       items.push({photo:row.dataset.photo,url,kind:row.querySelector('[name=kind]').value,
+         ...Object.fromEntries(['qty','size','color','comment'].map(name=>[name,row.querySelector('[name='+name+']').value]))});
      }
      submit.textContent='Считываем цены · '+(offset+items.length)+' из '+rows.length;
      await send('part',{requestId,offset,items});
@@ -482,18 +565,18 @@ async function render(restore=false){
  chrome();
  const v=here();
  if(v.page==='rewards'){
-   if(!$('#rewards-css'))document.head.insertAdjacentHTML('beforeend','<link id="rewards-css" rel="stylesheet" href="/rewards.css?v=3">');
+   if(!$('#rewards-css'))document.head.insertAdjacentHTML('beforeend','<link id="rewards-css" rel="stylesheet" href="/rewards.css?v=22">');
    root.innerHTML='<div class="waiting">Загружаем призы…</div>';
    try{
-     const {mountRewards}=await import('/rewards.js?v=3');
+     const {mountRewards}=await import('/rewards.js?v=22');
      if(here()===v)await mountRewards(root,{api,toast,esc,icon,refresh,back,tab:v.tab,admin:!!v.admin&&s.isAdmin,motion,botName:s.botName,login,guest:!s.client,publicRules:s.rewardRules,
         applyCoupon(coupon){promo=coupon;save('promo'+userKey(),promo);go('cart',{},true)}});
    }catch(e){if(here()===v)root.innerHTML=empty('circle-alert','Не удалось открыть',esc(e.message),'back','Вернуться')}
  }else if(v.page==='admin'&&s.isAdmin){
-   if(!$('#admin-css'))document.head.insertAdjacentHTML('beforeend','<link id="admin-css" rel="stylesheet" href="/admin.css?v=3">');
+   if(!$('#admin-css'))document.head.insertAdjacentHTML('beforeend','<link id="admin-css" rel="stylesheet" href="/admin.css?v=22">');
    root.innerHTML='<div class="waiting">Загружаем управление…</div>';
    try{
-     const {mountAdmin}=await import('/admin.js?v=3');
+     const {mountAdmin}=await import('/admin.js?v=22');
      if(here()===v)await mountAdmin(root,{api,toast,icon,esc,refresh,back,categories,subs,openPrizes:tab=>go('rewards',{admin:true,tab})});
    }catch(e){root.innerHTML=empty('circle-alert','Не удалось открыть',esc(e.message),'back','Вернуться')}
  }else root.innerHTML=(pages[v.page]||home)();
@@ -509,6 +592,20 @@ async function render(restore=false){
 async function handle(action,button){
  const [a,k]=action.split(':');
  const v=here();
+ if(a==='copy-payment'){
+   const value=button.closest('.payment-card')?.querySelector('.payment-text')?.textContent;
+   if(!value)return;
+   try{await navigator.clipboard.writeText(value);toast('Реквизиты скопированы');haptic()}
+   catch{
+     const field=document.createElement('textarea');field.value=value;field.readOnly=true;
+     field.style.cssText='position:fixed;left:0;top:0;opacity:0;pointer-events:none';
+     document.body.append(field);field.select();field.setSelectionRange(0,field.value.length);
+     let copied=false;try{copied=document.execCommand('copy')}catch{}finally{field.remove()}
+     if(copied){toast('Реквизиты скопированы');haptic()}
+     else{const node=button.closest('.payment-card').querySelector('.payment-text');const range=document.createRange();range.selectNodeContents(node);const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);toast('Выделено. Скопируйте реквизиты')}
+   }
+   return;
+ }
  if(a==='close')return sheet.close();
  if(a==='back'||a==='back-catalog'){if(a==='back-catalog')sheet.close();return back()}
  if(a in tabs)return go(a,{},true);
@@ -519,15 +616,32 @@ async function handle(action,button){
  }
  if(['wheel','super','wallet','draws'].includes(a))return go('rewards',{tab:a==='wheel'?'weekly':a});
  if(a==='max-bonus'){bonus=bonusCap()/100;v.y=scrollY;return render(true)}
+ if(a==='china-retry'){
+   if(!s.client)return login();
+   busy=true;button.disabled=true;const original=button.innerHTML;button.textContent='Распознаём фото и ссылку…';
+   try{
+     const result=await api('/api/china/'+encodeURIComponent(k)+'/retry',{});
+     await refresh();
+     if(here().page==='estimate')here().result=s.china.find(r=>r.id===k);
+     here().target=k;await render();
+     toast(result.improved?'Расчёт обновлён':'Точную цену или тип не удалось определить. Уточните вручную.');
+   }finally{busy=false;button.disabled=false;button.innerHTML=original}
+   return;
+ }
  if(a==='china-checkout'){await refresh();return go('china-checkout',{id:k})}
  if(a==='china-linked'){await refresh();return go('orders',{target:k},true)}
  if(a==='china-withdraw'){
   return modal('Отменить заявку?',`<form id="china-withdraw" class="form"><input type="hidden" name="id" value="${esc(k)}"><p>Заявка ещё не оформлена в заказ. После отмены расчёт будет закрыт.</p><button class="primary">Подтвердить отмену</button>${btn('close','Оставить заявку','secondary')}</form>`);
  }
+ if(a==='claim-payment'){
+   const o=s.orders.find(v=>v.id===k)||here().result?.order;
+   if(!o)return;
+   return modal('Сообщить об оплате',`<form id="claim-payment" class="form"><p>Заказ № ${esc(k)} · ${byn(o.total)}</p><p>Менеджер проверит поступление средств. Не прикрепляйте данные карты, CVV или SMS-коды.</p><input type="hidden" name="id" value="${esc(k)}"><label>Чек (необязательно)<input type="file" name="receipt" accept="image/*"></label><button class="primary">${o.paymentClaimAt?'Отправить чек':'Я оплатил'}</button>${btn('close','Назад','secondary')}</form>`);
+ }
  if(a==='cancel'){
    const order=s.orders.find(o=>o.id===k);
    if(!order)return;
-   const manual=order.paid||order.status==='sent';
+   const manual=order.paid||order.paymentClaimAt||order.status==='sent';
    return modal('Отменить заказ?',`<form id="cancel" class="form"><p>№ ${esc(k)} · ${byn(order.total)}. ${manual?'Заказ оплачен или отправлен. Менеджер проверит запрос и согласует отмену.':order.source==='china'?'Заказ из Китая будет отменён. Отмену нельзя будет отозвать.':'Товары вернутся в продажу. Отмену нельзя будет отозвать.'}</p>
    <input type="hidden" name="id" value="${esc(k)}"><label>Причина, если хотите рассказать<textarea rows="3" name="reason" maxlength="500"></textarea></label>
    <button class="primary">${manual?'Запросить отмену':'Подтвердить отмену'}</button>${btn('close','Оставить заказ','secondary')}</form>`);
@@ -537,6 +651,12 @@ async function handle(action,button){
    return;
  }
  if(a==='currency-set'){currency=k;save('currency',k);cookie('shop_currency',k);sheet.close();if(['checkout','china'].includes(v.page))chrome();else render();return}
+ if(a==='clear-hidden-favorites'){favorites=favorites.filter(id=>find(id));persist();return render()}
+ if(a==='notifications'){
+  if(!s.client)return login();
+  const p=s.client.notifications||{};
+  return modal('Уведомления',`<form id="notifications" class="form"><p>Только по вашему желанию. Не чаще одного сообщения в день.</p><label class="radio"><input type="checkbox" name="favorites" ${p.favorites?'checked':''}>Поступления и снижение цен товаров из избранного</label><label class="radio"><input type="checkbox" name="cart" ${p.cart?'checked':''}>Одно напоминание о незавершённой покупке</label><p class="hint">Сообщения о ваших заказах и запросах необходимы для их обработки и не отключаются здесь.</p><button class="primary">Сохранить</button></form>`);
+ }
  if(a==='motion'){motion=!motion;save('motion',motion?'on':'off');cookie('shop_motion',motion?'on':'off');document.body.classList.toggle('still',!motion);return render()}
  if(a==='clear'){
    for(const name of ['shop_motion','shop_currency','shop_theme'])cookie(name,'',0);
@@ -550,6 +670,31 @@ async function handle(action,button){
  if(a==='filters')return filters();
  if(a==='reset'){const {page,cat}=v;stack[stack.length-1]={page,cat};return render()}
  if(a==='product')return go('product',{id:k});
+ if(a==='size-chart'){
+   const chart=find(v.id)?.sizeChart;
+   if(!chart?.length)return;
+   return modal('Таблица размеров',`<div class="size-table"><table><thead><tr>${chart[0].map(cell=>`<th scope="col">${esc(cell)}</th>`).join('')}</tr></thead><tbody>${chart.slice(1).map(row=>`<tr>${row.map((cell,i)=>i===0?`<th scope="row">${esc(cell)}</th>`:`<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+ }
+ if(a==='address'){
+   if(!s.client)return login();
+   return modal('Адрес доставки',`<form id="address" class="form">${addressFields(s.client.deliveryAddress||{})}<p class="hint">Данные доступны только вам и используются при оформлении доставки.</p><button class="primary">Сохранить</button>${s.client.deliveryAddress?btn('forget-address','Удалить сохранённый адрес','secondary'):''}</form>`);
+ }
+ if(a==='forget-address'){
+   await api('/api/account/address',{address:null});await refresh();await render();toast('Сохранённый адрес удалён');return;
+ }
+ if(a==='repeat'){
+   if(!s.client)return login();
+   busy=true;button.disabled=true;
+   try{
+     await sync;
+     const r=await api('/api/orders/'+encodeURIComponent(k)+'/repeat',{});
+     cart=r.cart;const data={cart:structuredClone(cart),favorites:[...favorites]};save(userKey(),data);
+     await refresh();
+     if(!r.added){toast('Товары из заказа сейчас недоступны');return}
+     go('cart',{},true);toast('Добавлено в корзину: '+r.added+' шт.'+(r.unavailable?'. Недоступно: '+r.unavailable+' шт.':'')+' Проверьте сумму.');
+   }finally{busy=false;button.disabled=false}
+   return;
+ }
  if(a==='fav'){
    if(favorites.includes(k))favorites=favorites.filter(id=>id!==k);else favorites.push(k);
    persist();haptic();button.classList.toggle('on',favorites.includes(k));
@@ -571,8 +716,10 @@ async function handle(action,button){
    return go('checkout',{requestId:crypto.randomUUID()});
  }
  if(a==='review'){
-  return modal('Ваш отзыв',`<form id="review" class="form"><input type="hidden" name="orderId" value="${esc(k)}"><label>Оценка<select name="rating">${[5,4,3,2,1].map(n=>`<option value="${n}">${'★'.repeat(n)}</option>`).join('')}</select></label>
-  <label>Впечатления<textarea name="text" rows="4" maxlength="1800" placeholder="Что купили? Как подошёл товар и что хотелось бы улучшить?" required></textarea></label><p class="hint">После проверки опубликуем ваше имя, оценку и текст.</p><button class="primary">Отправить</button></form>`);
+  const items=s.orders.find(o=>o.id===k)?.reviewItems?.filter(i=>!i.reviewed)||[];
+  if(!items.length)return toast('Вы уже оставили отзывы о товарах этого заказа');
+  return modal('Ваш отзыв о товаре',`<form id="review" class="form"><input type="hidden" name="orderId" value="${esc(k)}"><label>Товар из заказа<select name="productId">${items.map(i=>`<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('')}</select></label><div id="review-item">${reviewProduct(items[0],false)}</div><label>Оценка<select name="rating">${[5,4,3,2,1].map(n=>`<option value="${n}">${'★'.repeat(n)}</option>`).join('')}</select></label>
+  <label>Впечатления<textarea name="text" rows="4" maxlength="1800" placeholder="Как подошёл товар и что хотелось бы улучшить?" required></textarea></label><p class="hint">После проверки опубликуем ваше имя, оценку, текст и сведения о товаре.</p><button class="primary">Отправить отзыв</button></form>`);
  }
  if(a==='more-china'){
    resetBatch($('#china'));
@@ -600,6 +747,7 @@ document.addEventListener('input',e=>{if(e.target.id==='search'){here().q=e.targ
 document.addEventListener('change',e=>{
  const target=e.target;
  if(target.closest('.adm-panel,.rw'))return;
+ if(target.name==='productId'&&target.closest('#review')){const order=s.orders.find(o=>o.id===$('#review [name=orderId]').value);const item=order?.reviewItems.find(i=>i.id===target.value);if(item)$('#review-item').innerHTML=reviewProduct(item,false)}
  if(target.name==='payment')target.closest('.pay').querySelector('.pay-select').innerHTML=paySelect(target.value);
  if(target.closest('#china'))resetBatch($('#china'));
  if(target.name==='photo'){delete target.closest('fieldset').dataset.photo;target.nextElementSibling.textContent=target.files[0]?.name||'Выбрать фото'}
@@ -607,6 +755,7 @@ document.addEventListener('change',e=>{
    const show=target.value==='delivery';
    $('#delivery').hidden=!show;$('#delivery').disabled=!show;
  }
+ if(['size','color'].includes(target.name)&&target.closest('#product'))refreshVariant(target.closest('#product'),find(here().id));
  if(target.name==='format'){const p=find(here().id);$('#detailprice').innerHTML=allPrices(target.value==='Отливант'?p.samplePrice:p.price)}
 });
 document.addEventListener('submit',async e=>{
@@ -622,6 +771,12 @@ document.addEventListener('submit',async e=>{
   if(form.matches('.correction,.china-payment'))return await reviseChina(form,fd);
   switch(formId){
    case 'bonus':bonus=Number(fd.amount);here().y=scrollY;render(true);break;
+   case 'claim-payment':{
+     const path='/api/orders/'+encodeURIComponent(fd.id)+'/payment-claim';
+     const file=form.querySelector('[name=receipt]').files[0];
+     await api(path,file||{});
+     sheet.close();await refresh();go('orders',{target:fd.id},true);toast('Оплата передана на проверку');break;
+   }
    case 'cancel':{
      const r=await api('/api/orders/'+fd.id+'/cancel',{confirmed:true,reason:fd.reason});
      sheet.close();await refresh();render();toast(r.order.cancelRequested?'Запрос отправлен менеджеру':'Заказ отменён');break;
@@ -639,17 +794,19 @@ document.addEventListener('submit',async e=>{
      sheet.close();await refresh();go('orders',{target:fd.id},true);toast('Заявка отменена');break;
    }
    case 'china-checkout':{
-     const result=await api('/api/china/'+encodeURIComponent(fd.quoteId)+'/checkout',{...fd,expectedTotal:Number(fd.expectedTotal)});
+     const result=await api('/api/china/'+encodeURIComponent(fd.quoteId)+'/checkout',{...fd,saveAddress:fd.saveAddress==='on',expectedTotal:Number(fd.expectedTotal)});
      await refresh().catch(()=>{});haptic('medium');go('receipt',{result},true);break;
    }
    case 'checkout':{
      await sync;
-     const result=await api('/api/checkout',{...fd,requestId:here().requestId,items:cart,code:promo?.code||'',expectedTotal:total(),bonusSpent:spent()});
+     const result=await api('/api/checkout',{...fd,saveAddress:fd.saveAddress==='on',requestId:here().requestId,items:cart,code:promo?.code||'',expectedTotal:total(),bonusSpent:spent()});
      cart=[];promo=null;bonus=0;save('promo'+userKey(),null);save(userKey(),{cart,favorites});
      s.orders.unshift(result.order);await refresh().catch(()=>{});
      haptic('medium');go('receipt',{result},true);break;
    }
+   case 'notifications':await api('/api/account/notifications',{favorites:form.elements.favorites.checked,cart:form.elements.cart.checked});await refresh();sheet.close();render();toast('Настройки уведомлений сохранены');break;
    case 'support':await api('/api/support',fd);toast('Отправлено. Ответ придёт в Telegram.');form.reset();break;
+   case 'address':await api('/api/account/address',{address:fd});await refresh();render();toast('Адрес сохранён');break;
    case 'review':await api('/api/reviews',{...fd,rating:Number(fd.rating)});await refresh();render();toast('Спасибо! Отзыв отправлен на проверку.');break;
    case 'china':await submitChina(form);break;
   }

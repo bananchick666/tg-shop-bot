@@ -749,3 +749,17 @@ test('a zero balance after paying with bonuses never requests a second payment',
   assert.doesNotMatch(user.text, /do-not-show/);
   assert.match(user.text, /доплата не требуется/i);
 });
+
+test('China bot accepts one URL plus explicit variant fields, rejects invalid quantities and duplicate fields',async()=>{
+ const f=chinaListFixture();
+ await f.start();
+ const photo=[{file_id:'p',width:10,height:20}];
+ const caption='https://item.taobao.com/item.htm?id=1234\nКоличество: 2\nРазмер: XL\nЦвет: чёрный\nКомментарий: P99';
+ await f.say(undefined,buyer,{photo,caption:caption.replace('2\n','0\n')});
+ await f.say(undefined,buyer,{photo,caption:caption+'\nРазмер: M'});
+ assert.equal(f.events.append.length,0);
+ await f.say(undefined,buyer,{photo,caption});
+ assert.equal(f.events.append.length,1);
+ const item=f.events.append[0][3][0];
+ assert.equal(item.qty,2);assert.equal(item.size,'XL');assert.equal(item.color,'чёрный');assert.equal(item.comment,'P99');
+});

@@ -103,3 +103,8 @@
  @keyframes rw-click{0%,100%{transform:rotate(0)}40%{transform:rotate(-13deg)}70%{transform:rotate(5deg)}}
 }
 @media(hover:hover){.rw :is(.rw-btn,.rw-sub):hover{opacity:.88}}
+.rw-copy progress{width:100%;height:8px;display:block;accent-color:var(--lime);margin:7px 0 12px}
+
+.rw-channel-list{display:grid;gap:7px;list-style:none;padding:9px 0 0}.rw-channel-list a{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}.rw-checking{padding:10px 12px;border-radius:12px;background:var(--cloud)}
+
+.rw .rw-channel-list .rw-channel{display:grid;gap:4px;padding-bottom:5px}.rw-channel small{display:flex;align-items:center;gap:5px;font-weight:650}.rw-channel-ok small{color:var(--ink)}.rw-checklist{display:grid;gap:6px;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:14px}.rw-checklist .rw-sub{width:100%}.rw-checklist p{margin:0}.rw-winners{list-style:none;padding-inline-start:0!important;display:grid;gap:9px}.rw-prize-winner{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:12px}.rw-prize-winner .rw-checking{font-weight:650;margin:3px 0}.rw-receipt{padding:10px 0}.rw-receipt summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}.rw-receipt code{display:block;overflow-wrap:anywhere;white-space:normal;margin:6px 0}.rw-risk{padding:15px;border:1px solid var(--line);border-radius:15px;margin-top:0}.rw-risk .rw-line{font-size:14px}.rw-risk .rw-line b{flex-shrink:0}.rw-risk small{display:block;margin:10px 0}

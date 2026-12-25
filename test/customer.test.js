@@ -1,0 +1,94 @@
+'use strict';
+
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createHmac}=require('node:crypto');
+const shop=require('../lib/shop');
+const customer=require('../lib/customer');
+const {makeApp}=require('../lib/http');
+const {makeStore}=require('../lib/storage');
+const token='only-tests';
+function signed(id){
+ const p=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),user:JSON.stringify({id,first_name:'Покупатель',username:'person'+id})});
+ const key=createHmac('sha256','WebAppData').update(token).digest();
+ p.append('hash',createHmac('sha256',key).update([...p].map(pair=>pair.join('=')).join('\n')).digest('hex'));
+ return p.toString();
+}
+test('product reviews are per uniquely identified purchased product, with private approval and purchase-time snapshot',async t=>{
+ const db=makeStore({init:shop.initialState});
+ const bot=new Proxy({},{get:(_,key)=>async()=>{}});
+ const app=makeApp({db,token,adminId:'100',bot,secret:'test',url:'https://example.org'});
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>server.close());
+ const root='http://127.0.0.1:'+server.address().port;
+ const call=async (id,path,data,status=200)=>{
+  const response=await fetch(root+'/api/'+path,{method:data?'POST':'GET',headers:{'content-type':'application/json','x-telegram-init-data':id?signed(id):''},body:data?JSON.stringify(data):undefined});
+  const result=await response.json();assert.equal(response.status,status,path+': '+JSON.stringify(result));return result;
+ };
+ const sizeChart=[['Размер','Грудь, см'],['M','102'],['L','108']];
+ const p=await call(100,'admin/products',{category:'clothes',name:'A',price:100,stock:10,sizes:['M','L'],sizeChart,images:['/assets/catalog/1084087444-0.webp']});
+ const q=await call(100,'admin/products',{category:'tech',name:'B',price:30,stock:5});
+ await call(100,'admin/products',{id:p.id,sizeChart:[['Размер','Длина'],['M']]},400);
+ const saved={lastName:'Тестов',firstName:'Имя',middleName:'',phone:'+375291234567',europostAddress:'Гомель 123'};
+ const {order}=await call(101,'checkout',{requestId:'review-checkout',items:[{id:p.id,size:'M',qty:2},{id:p.id,size:'L',qty:1},{id:q.id,qty:1}],payment:'cash',delivery:'delivery',...saved,saveAddress:true});
+ assert.equal(order.items[0].productImage,'/assets/catalog/1084087444-0.webp');
+ assert.deepEqual((await call(101,'shop')).client.deliveryAddress,saved);
+ assert.equal((await call(102,'shop')).client.deliveryAddress,undefined);
+ assert.ok(!(await call(100,'admin')).clients.some(c=>c.deliveryAddress));
+ await call(102,'orders/'+order.id+'/repeat',{},404);
+ const review={orderId:order.id,productId:p.id,rating:5,text:'Отзыв о товаре'};
+ await call(101,'reviews',review,409);
+ await call(100,'admin/orders/'+order.id,{status:'completed',paid:false});
+ await call(101,'reviews',review,409);
+ await call(100,'admin/orders/'+order.id,{status:'completed',paid:true});
+ await call(102,'reviews',review,409);
+ await call(101,'reviews',{...review,productId:undefined},409);
+ await call(101,'reviews',{...review,productId:'forged'},409);
+ await call(101,'reviews',{...review,productName:'Нельзя подменить',productImage:'https://example.org/forged'});
+ await call(101,'reviews',review,409);
+ await call(101,'reviews',{...review,productId:q.id,rating:3});
+ await call(100,'admin/products',{id:p.id,name:'A теперь',images:['https://example.org/new.jpg']});
+ const privateSnap=await call(101,'shop');
+ assert.equal(privateSnap.orders[0].reviewItems.length,2);
+ assert.ok(privateSnap.orders[0].reviewItems.every(i=>i.reviewed));
+ assert.equal(privateSnap.reviews.length,0);
+ const admin=await call(100,'admin');
+ assert.equal(admin.reviews.length,2);
+ const savedReview=admin.reviews.find(r=>r.productId===p.id);
+ assert.equal(savedReview.productName,'A');assert.equal(savedReview.productImage,'/assets/catalog/1084087444-0.webp');
+ await call(100,'admin/reviews/'+savedReview.id,{approved:true});
+ const guest=await call(null,'shop');
+ assert.equal(guest.reviews.length,1);assert.equal(guest.reviews[0].productId,p.id);assert.equal(guest.reviews[0].orderId,undefined);assert.equal(guest.reviews[0].userId,undefined);assert.equal(guest.reviews[0].customerNo,undefined);
+ assert.equal(guest.products.find(x=>x.id===p.id).reviewCount,1);
+ assert.equal(guest.products.find(x=>x.id===p.id).salesCount,3);
+ assert.equal(guest.products.find(x=>x.id===q.id).reviewCount,0);
+ assert.deepEqual((await call(null,'product/'+p.id)).sizeChart,sizeChart);
+ // Never admit a newly added private field to public catalog endpoints.
+ await db.transact(s=>{const product=s.products.find(x=>x.id===p.id);product.unitCost=12;product.privateNote='secret'});
+ assert.equal((await call(null,'product/'+p.id)).unitCost,undefined);assert.equal((await call(null,'product/'+p.id)).privateNote,undefined);
+ // Repeat is not checkout: stocks and order counts don't change.
+ const again=await call(101,'orders/'+order.id+'/repeat',{});
+ assert.equal(again.added,4);assert.equal(again.unavailable,0);
+ assert.equal((await call(100,'admin')).orders.length,1);
+ assert.equal((await call(null,'product/'+p.id)).stock,7);
+ assert.deepEqual((await call(101,'shop')).client.cart,again.cart);
+ await call(101,'account/address',{address:{...saved,phone:'bad'}},400);
+ await call(101,'account/address',{address:null});
+ assert.equal((await call(101,'shop')).client.deliveryAddress,undefined);
+});
+test('legacy order-wide reviews preserved; Chinese reviews never reveal private photo, url, or quote id; repeat honors exact variant availability',()=>{
+ const s=shop.initialState();
+ const product=shop.upsertProduct(s,{category:'clothes',name:'A',price:10,sizes:['M','L'],stock:3});
+ product.variantStock=[{size:'M',color:'',stock:1},{size:'L',color:'',stock:2}];
+ const client={id:'101',no:'10001',firstName:'Client',cart:[{id:product.id,size:'M',color:'',sample:false,qty:1}]};
+ s.orders=[{id:'one',source:'china',status:'completed',paid:true,userId:'101',items:[{id:'china:privatequote:0',name:'Товар из Китая №1',productImage:'https://example.org/private',url:'https://example.org/private'}]},{id:'two',status:'completed',paid:true,userId:'101',items:[{id:product.id,qty:2,size:'M'},{id:product.id,qty:3,size:'L'}]}];
+ s.reviews.push({id:'legacy',orderId:'two',approved:true,name:'Old',rating:5,text:'Общий отзыв',createdAt:'2020-01-01'});
+ customer.createReview(s,client,{orderId:'one',productId:'china:privatequote:0',rating:4,text:'Great'},String).approved=true;
+ const pub=customer.publicReviews(s);
+ assert.equal(pub[1].productId,undefined);assert.equal(pub[0].productId,undefined);
+ assert.equal(pub[0].productName,'Товар из Китая №1');
+ assert.ok(!JSON.stringify(pub).includes('private'));
+ assert.equal(customer.catalog(s)[0].reviewCount,0);
+ const again=customer.repeatOrder(s,client,{orderId:'two'},{...shop,stockFor:(p,size,color)=>p.variantStock.find(v=>v.size===size&&v.color===color)?.stock||0});
+ assert.deepEqual(again.cart.map(i=>[i.size,i.qty]),[['M',1],['L',2]]);
+ assert.equal(again.added,2);assert.equal(again.unavailable,3);
+});

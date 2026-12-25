@@ -125,3 +125,39 @@ test('confirmed China quote converts once to a normal order with private payment
  assert.equal(final.china.find(r=>r.id==='CN-TEST0003').orderStatus,'completed');
  assert.equal(final.china.find(r=>r.id==='CN-TEST0003').paid,true);
 });
+
+test('China 2.2 confirms frozen terms, expires and reconfirms, converts multi-unit totals exactly',async t=>{
+ const db=makeStore({init:initialState}), events=[];
+ const bot=new Proxy({},{get:(_,key)=>async data=>events.push([key,data])});
+ const app=makeApp({db,token,adminId:'100',bot,secret:'test',url:'https://example.org'});
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>server.close());
+ const root='http://127.0.0.1:'+server.address().port;
+ const call=async(id,path,data,code=200)=>{
+  const response=await fetch(root+'/api/'+path,{method:data?'POST':'GET',headers:{'content-type':'application/json','x-telegram-init-data':signed(id)},body:data?JSON.stringify(data):undefined});
+  const result=await response.json();assert.equal(response.status,code,path+': '+JSON.stringify(result));return result;
+ };
+ const china=require('../lib/china');
+ const terms={shippingPerKg:25.5,commissionPercent:10,quoteValidityDays:2};
+ await call(100,'admin/settings',{chinaPricing:terms});
+ assert.deepEqual((await call(101,'shop')).chinaPricing,terms);
+ await call(101,'admin/settings',{chinaPricing:{commissionPercent:50}},403);
+ await call(100,'admin/settings',{chinaPricing:{shippingPerKg:-1}},400);
+ const rows=[{url:'https://example.com/item',photo:'/media/9fa574e0-db98-4a14-9e45-e86d27770080',cny:20.21,kg:.15,qty:3,size:'XL',color:'Чёрный',comment:'P99'}];
+ const q={id:'CN-TEST-TERMS',userId:'101',createdAt:new Date().toISOString(),status:'estimated',...china.quote(rows,.5,terms)};
+ await db.transact(s=>{s.china.push(q)});
+ await call(100,'admin/settings',{chinaPricing:{shippingPerKg:99,commissionPercent:30,quoteValidityDays:5},rates:{CNY:1}});
+ const confirm=()=>call(100,'admin/china/'+q.id,{items:[{cny:20.21,kg:.15,qty:1,shippingPerKg:1}]});
+ const first=(await confirm()).request;
+ assert.equal(first.rate,.5);assert.equal(first.shippingPerKg,25.5);assert.equal(first.commissionPercent,10);
+ assert.equal(first.items[0].qty,3);assert.equal(first.goods,30.32);assert.equal(first.shipping,11.48);
+ assert.equal(first.commission,3.03);assert.equal(first.total,44.83);
+ assert.equal(Date.parse(first.expiresAt)-Date.parse(first.confirmedAt),2*86400000);
+ await db.transact(s=>{s.china[0].expiresAt=new Date(Date.now()-1000).toISOString()});
+ const body={delivery:'pickup',payment:'cash',expectedTotal:first.total};
+ await call(101,'china/'+q.id+'/checkout',body,409);
+ await confirm();
+ const order=(await call(101,'china/'+q.id+'/checkout',body)).order;
+ assert.equal(order.total,44.83);assert.equal(order.items[0].lineTotal,30.32);assert.equal(order.items[0].qty,3);
+ assert.equal(order.items[0].size,'XL');assert.equal(order.items[0].comment,'P99');
+ assert.equal(order.commission,3.03);
+});

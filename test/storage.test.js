@@ -42,3 +42,35 @@ test('two instances commit against one encrypted Supabase version without lost w
  assert.equal((await a.get(id)).bytes.toString(),'test-private-image');
  await assert.rejects(makeStore({...config,key:'a'.repeat(64)}).read());
 });
+test('encrypted backup contains state and paged media; offline isolated restore validates authentication and bytes',async()=>{
+ const {verifyBackup,restoreIsolated}=require('../lib/storage');
+ let row,media=[];const key='1'.repeat(64);
+ const config={init:()=>({products:[],orders:[]}),url:'https://test.invalid',production:true,publishable:'test',key,
+ fetchImpl:async(raw,{method,body})=>{
+  const url=new URL(raw),v=JSON.parse(body||'null');
+  if(url.pathname.includes('shop_media')){
+   if(method==='POST'){media.push(v);return Response.json([{id:v.id}]);}
+   const filter=url.searchParams.get('id');const sorted=media.slice().sort((a,b)=>a.id.localeCompare(b.id));
+   return Response.json(sorted.filter(m=>!filter||(filter.startsWith('gt.')?m.id>filter.slice(3):m.id===filter.slice(3))).slice(0,100));
+  }
+  if(method==='POST')row=v;
+  if(method==='PATCH'){if(url.searchParams.get('version')!=='eq.'+row.version)return Response.json([]);row=v;}
+  return Response.json(row?[row]:[]);
+ }};
+ const live=makeStore(config);await live.read();
+ const ids=await Promise.all(Array.from({length:103},(_,i)=>live.put(Buffer.from('private-photo-'+i),'101')));
+ await live.transact(s=>s.products.push({name:'private-name',images:['/media/'+ids[102]]}));
+ const archive=await live.exportBackup();
+ assert.ok(!archive.includes(Buffer.from('private-name')));assert.ok(!archive.includes(Buffer.from('private-photo')));
+ const summary=await verifyBackup(archive,key);assert.equal(summary.mediaCount,103);assert.equal(summary.products,1);
+ const restored=await restoreIsolated(archive,key);assert.equal((await restored.read()).products[0].name,'private-name');
+ assert.equal((await restored.get(ids[102])).bytes.toString(),'private-photo-102');assert.equal((await restored.get(ids[102])).owner,'101');
+ // This reader is offline and isolated from subsequent writes.
+ await live.transact(s=>s.products=[]);assert.equal((await restored.read()).products.length,1);
+ await assert.rejects(verifyBackup(archive,'2'.repeat(64)));
+ const damaged=Buffer.from(archive);damaged[25]=damaged[25]===65?66:65;
+ await assert.rejects(verifyBackup(damaged,key));
+ await assert.rejects(live.exportBackup({maxBytes:1}),/слишком большая/);
+ await live.transact(s=>s.products.push({images:['/media/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa']}));
+ await assert.rejects(live.exportBackup(),/missing media/);
+});

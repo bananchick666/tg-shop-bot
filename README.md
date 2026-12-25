@@ -2,9 +2,11 @@
 
 Магазин на русском языке. Node.js 24, Express, Telegram Bot API, PostgreSQL на Supabase и адаптивный интерфейс без сборки.
 
-- [Инструкция по управлению](docs/OWNER.md)
 - [Команды и работа в чате](docs/BOT.md)
-- [Текущее состояние и план](docs/PROJECT.md)
+- [Правила бонусов и призов](docs/REWARDS.md)
+- [Журнал релизов](docs/RELEASE.md)
+- [Финансы и себестоимость](docs/FINANCE.md)
+- [Уведомления и резервные копии](docs/RELIABILITY.md)
 
 ## Запуск разработки
 
