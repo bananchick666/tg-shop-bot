@@ -1,6 +1,6 @@
 {
   "name": "tg-shop-bot",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "description": "Telegram Mini App Shop",
   "main": "index.js",
   "private": true,

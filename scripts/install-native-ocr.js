@@ -41,7 +41,10 @@ try{
  }
  const env={PATH:process.env.PATH||'/usr/bin:/bin',LANG:'C.UTF-8',OMP_THREAD_LIMIT:'1',
   LD_LIBRARY_PATH:path.join(root,'usr','lib','x86_64-linux-gnu')};
- const version=exec(path.join(root,'usr','bin','tesseract'),['--version'],env).toString().split('\n')[0];
+ const executable=path.join(root,'usr','bin','tesseract');
+ const shared=require('./native-ocr-deps').collectNativeLibraries(root,executable,env);
+ console.info('Native OCR shared dependencies bundled:',shared.total,'(copied '+shared.copied+', '+Math.round(shared.bytes/1024/1024)+' MB; glibc excluded)');
+ const version=exec(executable,['--version'],env).toString().split('\n')[0];
  if(!/^tesseract 5\.3\.0/i.test(version))throw Error('Unexpected OCR binary version');
  const langs=exec(path.join(root,'usr','bin','tesseract'),['--tessdata-dir',tessdata,'--list-langs'],env).toString();
  if(!/^eng$/m.test(langs)||!/^chi_sim$/m.test(langs))throw Error('OCR languages unavailable');
