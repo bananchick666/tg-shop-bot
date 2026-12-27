@@ -784,3 +784,32 @@ test('price-only quote omits shipping and weight; unresolved price has dedicated
  assert.match(forUser().text,/26,00 BYN/);
  assert.doesNotMatch(forUser().text,/(?:^|\s)вес(?:\s|$)|кг|комиссия|доставка/i);
 });
+
+test('two administrators have management menus, receive support, and contacts include both', async()=>{
+ const second=8302,f=fixture({additionalAdminIds:[String(second)],additionalContacts:['second_admin']});
+ await f.bot.setup('test');
+ assert.deepEqual(f.calls.filter(c=>c.method==='setMyCommands'&&c.scope).map(c=>String(c.scope.chat_id)).sort(),[String(owner),String(second)]);
+ await f.say('/admin',second);assert.match(f.last().text,/Управление магазином/);
+ await f.say('/admin',buyer);assert.match(f.last().text,/доступна администраторам/);
+ await f.say('/contacts',buyer);assert.match(f.last().text,/@bananchick666/);assert.match(f.last().text,/@second_admin/);
+ assert.ok(f.buttons().some(b=>b.url==='https://t.me/second_admin'));
+ await f.bot.notifySupport({id:buyer},'Вопрос');
+ assert.ok(f.messages().some(m=>String(m.chat_id)===String(owner)&&m.text.includes('Вопрос')));
+ assert.ok(f.messages().some(m=>String(m.chat_id)===String(second)&&m.text.includes('Вопрос')));
+});
+test('native replies are scoped to each administrator chat even if message IDs collide',async()=>{
+ const second=8302, customers=[5050,5051],out=[],counts={};
+ const f=fixture({additionalAdminIds:[String(second)],fetchImpl:async(target,init)=>{
+  const p=JSON.parse(init.body);const method=target.split('/').pop();
+  const id=p.chat_id||0;const msg=counts[id]=(counts[id]||0)+1;
+  out.push({...p,method,message_id:msg});
+  return Response.json({ok:true,result:{message_id:msg}});
+ }});
+ await f.bot.notifySupport({id:customers[0]},'First');
+ await f.say('/admin',second);
+ await f.bot.notifySupport({id:customers[1]},'Second');
+ await f.say('Reply one',second,{reply_to_message:{message_id:1}});
+ assert.equal(out.some(m=>String(m.chat_id)===String(customers[0])&&m.text.includes('Reply one')),true);
+ await f.say('Reply two',owner,{reply_to_message:{message_id:2}});
+ assert.equal(out.some(m=>String(m.chat_id)===String(customers[1])&&m.text.includes('Reply two')),true);
+});

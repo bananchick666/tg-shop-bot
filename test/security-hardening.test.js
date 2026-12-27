@@ -77,3 +77,24 @@ test('cancelling an unpaid reservation releases a normal promo once, without aff
  shop.checkout(s,{...body,requestId:'request-third'},{id:102});
  shop.updateOrder(s,old.id,'cancelled');assert.equal(s.promos[0].used,1);
 });
+
+test('both configured admins have full API access and identical session restrictions; others do not',async t=>{
+ const db=makeStore({init:shop.initialState});
+ const app=makeApp({db,token,adminId:'100',additionalAdminIds:['200'],additionalContacts:['second_admin'],secret:'test-secret',url:'https://example.test',bot:{handle:async()=>{}},requireTelegram:true});
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ t.after(()=>{app.locals.stopReservations();server.close()});
+ const root='http://127.0.0.1:'+server.address().port;
+ const call=(path,id,opts={})=>fetch(root+path,{...opts,headers:{...(id?{'x-telegram-init-data':signed(id,opts.age||0)}:{}),...opts.headers}});
+ for(const id of [100,200]){
+  for(const path of ['/api/admin','/api/admin/script','/api/rewards/admin'])assert.equal((await call(path,id)).status,200,path);
+  assert.equal((await call('/api/admin',id,{age:3601})).status,401);
+  assert.equal((await (await call('/api/shop',id)).json()).isAdmin,true);
+  assert.equal((await call('/api/rewards/admin/settings',id,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(require('../lib/rewards').config(await db.read()))})).status,200);
+  assert.equal((await call('/api/rewards/draws/test/enter',id,{method:'POST'})).status,403);
+ }
+ const guest=await (await call('/api/shop')).json();
+ assert.deepEqual(guest.contacts,['bananchick666','second_admin']);
+ assert.equal(JSON.stringify(guest).includes('additionalAdminIds'),false);
+ for(const path of ['/api/admin','/api/admin/script','/api/rewards/admin'])assert.equal((await call(path,201)).status,403);
+ const customer=await (await call('/api/shop',201)).json();assert.equal(customer.isAdmin,false);assert.deepEqual(customer.contacts,guest.contacts);
+});

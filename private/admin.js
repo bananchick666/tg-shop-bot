@@ -568,7 +568,8 @@ export async function mountAdmin(root, { api, toast, icon, esc, refresh, back, c
       <h2>Настройки магазина</h2>
       <div class="adm-card">
         ${input('Название магазина', 'brand', data.brand, 'required maxlength="60"')}
-        ${input('Контакт в Telegram', 'contact', data.contact || '', 'required maxlength="33" placeholder="@username" autocomplete="off"')}
+        ${input('Основной контакт в Telegram', 'contact', data.contact || '', 'required maxlength="33" placeholder="@username" autocomplete="off"')}
+        ${(data.contacts||[]).filter(n=>n.toLowerCase()!==String(data.contact).toLowerCase()).map(n=>`<p>Дополнительный контакт: @${esc(n)}</p>`).join('')}
       </div>
       <div class="adm-card">
         <h3>Курсы валют</h3>
