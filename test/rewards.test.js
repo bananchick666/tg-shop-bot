@@ -487,3 +487,16 @@ test('owner can change cart limit; legacy rules default to 100 and existing orde
    assert.equal(r.config(s).discountCartLimit,75);
  });
 });
+
+
+test('private administrator cannot enter a giveaway and does not receive automatic draw-result notices',async t=>{
+ const events=[];
+ const {db,call,jobs}=await startApi(t,{privateAdminIds:['52'],bot:{reply:async(id,text)=>events.push([id,text])},member:async()=>true});
+ const draw=await call('51','/admin/draws',{title:'Служебный тест',prizes:['Подарок'],endAt:start+120000,minSpend:0,minRefs:0,channel:'@myshop'});
+ const path='/draws/'+draw.id+'/enter';
+ await call('52',path,{},403);
+ await call('53',path,{});
+ await jobs.tick(start+120001);
+ assert.deepEqual(events.map(x=>String(x[0])).sort(),['51','53']);
+ assert.equal(events.some(([id])=>String(id)==='52'),false);
+});

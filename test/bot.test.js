@@ -813,3 +813,18 @@ test('native replies are scoped to each administrator chat even if message IDs c
  await f.say('Reply two',owner,{reply_to_message:{message_id:2}});
  assert.equal(out.some(m=>String(m.chat_id)===String(customers[1])&&m.text.includes('Reply two')),true);
 });
+
+
+test('private administrators have management permissions but no public contact or unsolicited admin alerts',async()=>{
+ const second=8302,privateId=8303,f=fixture({additionalAdminIds:[String(second),String(privateId)],privateAdminIds:[String(privateId)],additionalContacts:['second_admin']});
+ await f.bot.setup('test');
+ assert.deepEqual(f.calls.filter(c=>c.method==='setMyCommands'&&c.scope).map(c=>String(c.scope.chat_id)).sort(),[String(owner),String(second),String(privateId)]);
+ await f.say('/admin',privateId);assert.match(f.last().text,/Управление магазином/);
+ await f.say('/add',privateId);assert.ok(f.last().text.includes('товар'));
+ await f.say('/cancel',privateId);assert.match(f.last().text,/Диалог закрыт/);
+ await f.say('/contacts',buyer);assert.match(f.last().text,/@bananchick666/);assert.match(f.last().text,/@second_admin/);
+ assert.equal(JSON.stringify(f.last()).includes(String(privateId)),false);
+ const count=f.messages().length;await f.bot.notifySupport({id:buyer},'Private role alert test');
+ assert.deepEqual(f.messages().slice(count).map(m=>String(m.chat_id)).sort(),[String(owner),String(second)]);
+ await f.say('/admin',buyer);assert.match(f.last().text,/доступна администраторам/);
+});

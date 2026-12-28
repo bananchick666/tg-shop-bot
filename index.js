@@ -12,8 +12,9 @@ const production=!!env.RENDER || env.NODE_ENV==='production';
 const token=env.TELEGRAM_BOT_TOKEN;
 const adminId=String(env.ADMIN_CHAT_ID||'').trim();
 const additionalAdminIds=String(env.ADDITIONAL_ADMIN_IDS||'').split(',').map(s=>s.trim()).filter(Boolean);
+const privateAdminIds=String(env.PRIVATE_ADMIN_IDS||'').split(',').map(s=>s.trim()).filter(Boolean);
 const additionalContacts=String(env.ADDITIONAL_ADMIN_CONTACTS||'').split(',').map(s=>s.trim()).filter(Boolean);
-if(additionalAdminIds.some(id=>!(/^[1-9]\d{0,15}$/).test(id)))throw Error('Invalid additional administrator settings');
+if([...additionalAdminIds,...privateAdminIds].some(id=>!(/^[1-9]\d{0,15}$/).test(id)))throw Error('Invalid additional administrator settings');
 const url=(env.RENDER_EXTERNAL_URL||env.WEBAPP_URL||'http://localhost:3000').replace(/\/+$/,'');
 const secret=token?createHmac('sha256',token).update('telegram-webhook-v2').digest('hex'):'';
 const db=makeStore({init:initialState,production,url:env.SUPABASE_URL,publishable:env.SUPABASE_PUBLISHABLE_KEY,key:env.SHOP_KEY});
@@ -67,7 +68,7 @@ async function main(){
     await db.transact(s=>{require('./lib/rewards').applyRecommendedOdds(s);require('./lib/china').migratePriceOnly(s)});
   }
   const {brand,contact}=await db.read();
-  const app=makeApp({db,token,adminId,additionalAdminIds,additionalContacts,url,secret,health,requireTelegram:production,landingInfo:{brand,contact}});
+  const app=makeApp({db,token,adminId,additionalAdminIds,privateAdminIds,additionalContacts,url,secret,health,requireTelegram:production,landingInfo:{brand,contact}});
   const server=app.listen(Number(env.PORT)||3000,'0.0.0.0',()=>{
     console.log('Shop 2 ready. Storage:',db.remote?'Supabase':'local memory');
     if(token&&url.startsWith('https://'))initialize(app.locals.bot);
